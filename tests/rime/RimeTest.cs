@@ -46,6 +46,7 @@ internal static class RimeTest
     [DllImport(Dll)] private static extern int RimeSelectSchema(IntPtr id, string schema);
     [DllImport(Dll)] private static extern int RimeGetCurrentSchema(IntPtr id, byte[] schema, UIntPtr size);
     [DllImport(Dll)] private static extern int RimeProcessKey(IntPtr id, int key, int mask);
+    [DllImport(Dll)] private static extern void RimeSetOption(IntPtr id, string option, int enabled);
     [DllImport(Dll)] private static extern int RimeGetContext(IntPtr id, ref Context context);
     [DllImport(Dll)] private static extern int RimeFreeContext(ref Context context);
     [DllImport(Dll)] private static extern int RimeGetCommit(IntPtr id, ref Commit commit);
@@ -75,13 +76,13 @@ internal static class RimeTest
     {
         if (!ok) throw new InvalidOperationException(message);
     }
-    private static string[] MenuTexts(IntPtr id)
+    private static string[] MenuTexts(IntPtr id, bool verbose = true)
     {
         var ctx = new Context { Size = Marshal.SizeOf(typeof(Context)) - sizeof(int) };
         Require(RimeGetContext(id, ref ctx) != 0, "Missing engine context.");
         try
         {
-            Console.WriteLine("Preedit: " + Read(ctx.Composition.Preedit));
+            if (verbose) Console.WriteLine("Preedit: " + Read(ctx.Composition.Preedit));
             var menu = ctx.Menu;
             var items = new string[menu.Count];
             for (int i = 0; i < items.Length; i++)
@@ -89,7 +90,7 @@ internal static class RimeTest
                 var p = IntPtr.Add(menu.Candidates, i * Marshal.SizeOf(typeof(Candidate)));
                 var candidate = (Candidate)Marshal.PtrToStructure(p, typeof(Candidate));
                 items[i] = Read(candidate.Text);
-                Console.WriteLine("{0}  {1}  {2}", i + 1, items[i], Read(candidate.Note));
+                if (verbose) Console.WriteLine("{0}  {1}  {2}", i + 1, items[i], Read(candidate.Note));
             }
             return items;
         }
@@ -101,6 +102,73 @@ internal static class RimeTest
         if (RimeGetCommit(id, ref result) == 0) return "";
         try { return Read(result.Text); }
         finally { RimeFreeCommit(ref result); }
+    }
+    private static void CheckLiteralKey(IntPtr id, int key, int mask, string expected)
+    {
+        Require(RimeProcessKey(id, key, mask) != 0, "Literal key not consumed: " + key);
+        Require(TakeCommit(id) == "", "Unexpected early commit for: " + expected);
+        var items = MenuTexts(id, false);
+        Require(expected.Length == 0 ? items.Length == 0 : items.Length > 0 && items[0] == expected,
+                "Expected first candidate '" + expected + "', got: " + string.Join(", ", items));
+    }
+    private static void CheckLiterals(IntPtr id)
+    {
+        const int Shift = 1, Caps = 2, Num = 16, Backspace = 0xff08, Escape = 0xff1b;
+        var cases = new List<string> { "007", "ABC", "A1B2", "20A", "12.3" };
+        foreach (char c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") cases.Add(c.ToString());
+        foreach (string input in cases)
+        {
+            for (int i = 0; i < input.Length; i++)
+                CheckLiteralKey(id, input[i], 0, input.Substring(0, i + 1));
+            Require(RimeProcessKey(id, ' ', 0) != 0 && TakeCommit(id) == input,
+                    "Space did not commit original text: " + input);
+            Require(MenuTexts(id, false).Length == 0, "Menu left open after committing " + input);
+        }
+        CheckLiteralKey(id, 'A', Shift, "A");
+        CheckLiteralKey(id, '1', 0, "A1");
+        CheckLiteralKey(id, Backspace, 0, "A");
+        CheckLiteralKey(id, Backspace, 0, "");
+        CheckLiteralKey(id, '9', 0, "9");
+        CheckLiteralKey(id, Escape, 0, "");
+
+        // Shift and Caps Lock frontends can pass either the uppercase letter or its base key.
+        CheckLiteralKey(id, 'a', Shift, "A");
+        CheckLiteralKey(id, 'B', Caps, "AB");
+        CheckLiteralKey(id, 'c', Caps, "ABC");
+        CheckLiteralKey(id, Backspace, Caps, "AB");
+        Require(RimeProcessKey(id, ' ', Caps) != 0 && TakeCommit(id) == "AB", "Caps Lock commit failed.");
+        CheckLiteralKey(id, 'A', Caps, "A");
+        CheckLiteralKey(id, Escape, Caps, "");
+        for (int i = 0; i < 10; i++)
+            CheckLiteralKey(id, 0xffb0 + i, Num, "0123456789".Substring(0, i + 1));
+        CheckLiteralKey(id, 0xffae, Num, "0123456789.");
+        CheckLiteralKey(id, 0xffb5, Num, "0123456789.5");
+        Require(RimeProcessKey(id, 0xff8d, Num) != 0 && TakeCommit(id) == "0123456789.5",
+                "Keypad Enter did not commit all digits.");
+        Require(RimeProcessKey(id, 'a', 0) != 0, "Lowercase pinyin failed.");
+        var pinyin = MenuTexts(id, false);
+        Require(pinyin.Length >= 2 && pinyin[0] != "a" && RimeProcessKey(id, 0xffb2, 0) != 0 &&
+                TakeCommit(id) == pinyin[1], "Keypad 2 must still select candidate 2 in pinyin.");
+
+        foreach (int mask in new[] { 4, 8, 0x40000000 })  // Ctrl, Alt, key release
+        {
+            foreach (int key in new[] { (int)'1', 'A', 0xffb1 })
+                RimeProcessKey(id, key, mask);
+            Require(MenuTexts(id, false).Length == 0 && TakeCommit(id) == "", "Shortcut started input.");
+        }
+
+        RimeSetOption(id, "ascii_mode", 1);
+        try
+        {
+            foreach (char c in "A1")
+            {
+                bool handled = RimeProcessKey(id, c, 0) != 0;
+                Require(TakeCommit(id) == (handled ? c.ToString() : "") && MenuTexts(id, false).Length == 0,
+                        "ASCII mode did not pass through or directly commit " + c);
+            }
+        }
+        finally { RimeSetOption(id, "ascii_mode", 0); }
+        Console.WriteLine("PASS A-Z, 0-9, mixed text, editing, Caps Lock, keypad, shortcuts and ASCII mode");
     }
     private static void Check(IntPtr id, string pinyin, int index, bool mafu)
     {
@@ -148,6 +216,7 @@ internal static class RimeTest
             string current = Encoding.UTF8.GetString(schema).TrimEnd('\0');
             Require(current == args[2], "Wrong schema: " + current);
             Console.WriteLine("Schema: " + current);
+            if (current == "mafu") CheckLiterals(id);
             for (int i = 4; i < args.Length; i++) Check(id, args[i], int.Parse(args[3]), current == "mafu");
             return 0;
         }

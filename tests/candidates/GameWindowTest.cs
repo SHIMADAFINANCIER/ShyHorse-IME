@@ -63,6 +63,33 @@ internal static class GameWindowTest
                 Require(panel.PaintCount > 0 && panel.PaintCount < 80, "unexpected redraw count: " + panel.PaintCount);
                 Console.WriteLine("Paint count: " + panel.PaintCount);
                 Console.WriteLine("PASS topmost, no mouse hit and no focus change");
+                using (var diag = new GameCandidateWindow())
+                {
+                    var rows = new[] { "Enter   —", "等待 Rime 按键", "会话   —   ·   组合未知", "测试缓存   未建立" };
+                    diag.PresentDiagnostic(area, rows);
+                    RefreshWindow();
+                    var box = Bounds(diag.Handle);
+                    Require(diag.Displayed && IsWindowVisible(diag.Handle) && area.Contains(box), "diagnostic placement");
+                    Require(!box.IntersectsWith(bounds), "diagnostics obscure candidates");
+                    Require((GetStyle(diag.Handle, -20) & flags) == flags, "diagnostic window styles");
+                    Require(WindowFromPoint(new Point(box.Left+30,box.Top+20)) != diag.Handle, "diagnostic mouse hit");
+                    int previous = diag.PaintCount;
+                    diag.PresentDiagnostic(area, (string[])rows.Clone());
+                    RefreshWindow();
+                    Require(previous > 0 && diag.PaintCount == previous, "unchanged diagnostics repainted");
+                    rows[0] = "Enter   12 次";
+                    rows[1] = "最近按键   小键盘回车";
+                    rows[2] = "会话   123456   ·   组合中";
+                    rows[3] = "测试缓存   ABC   ·   已保留";
+                    diag.PresentDiagnostic(area, rows);
+                    RefreshWindow();
+                    Require(diag.PaintCount > previous && Bounds(diag.Handle) == box, "diagnostic refresh or layout");
+                    diag.Dismiss();
+                    RefreshWindow();
+                    Require(!diag.Displayed && !IsWindowVisible(diag.Handle) && panel.Displayed, "independent hide");
+                    Require(!diag.EverActivated && first == GetForegroundWindow(), "diagnostic stole focus");
+                    Console.WriteLine("PASS independent diagnostic display, caching, refresh, hide and focus retention");
+                }
                 panel.Present(area,0,new[]{"一起打龙", "1起打龙", "一起打🐉"});
                 RefreshWindow();
                 Require(Bounds(handle).Height < bounds.Height && Bounds(handle).Location == bounds.Location, "incorrect paging");

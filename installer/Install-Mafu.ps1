@@ -141,6 +141,9 @@ $hasCustom = Test-Path -LiteralPath $custom
 $old = if ($hasCustom) { [IO.File]::ReadAllText($custom, $encoding) } else { '' }
 $stamp = Join-Path $userDir 'mafu-installed.json'
 $owned = if (Test-Path -LiteralPath $stamp) { Get-Content -LiteralPath $stamp -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+if ($owned -and !$Remove) {
+    Write-Output ("检测到马头输入法 {0}，正在原地更新到 {1}，无需先卸载。" -f $owned.version, $mafuVersion)
+}
 if ($Remove -and !$owned) { Write-Output '此目录没有由本脚本安装的马头输入法。'; return }
 $next = $old
 if (!$Remove -and !$old.Contains('# mafu-profile') -and $old -notmatch '(?m)schema:\s*[''"]?mafu\b') {
@@ -205,11 +208,17 @@ if ($Remove) {
     }
     Remove-Item -LiteralPath $stamp
 }
-if ($install) { Invoke-MafuDeploy $install }
+if ($install) {
+    Write-Output '正在部署小狼毫。期间可能短暂提示「算法服务维护中」，请等待完成。'
+    Invoke-MafuDeploy $install
+}
 if ($Remove) { Write-Output '已移除马头输入法，保留小狼毫和其他输入方案。'; return }
 $profile = Join-Path $userDir 'build\mafu.schema.yaml'
 $list = Join-Path $userDir 'build\default.yaml'
+$deployedVersion = '^  version: ["'']?' + [regex]::Escape($mafuVersion) + '["'']?\s*$'
 if (!(Test-Path -LiteralPath $profile) -or !(Test-Path -LiteralPath $list) -or
+     !(Select-String -LiteralPath $profile -Pattern $deployedVersion -Encoding UTF8 -Quiet) -or
+     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*diagnostics' -Encoding UTF8 -Quiet) -or
      !(Select-String -LiteralPath $profile -Pattern 'lua_filter@\*mafu_filter' -Encoding UTF8 -Quiet) -or
      !(Select-String -LiteralPath $list -Pattern 'schema:\s*"?mafu\b' -Encoding UTF8 -Quiet)) {
     throw "未确认部署完成。请检查 $userDir 中的 default.custom.yaml 以及小狼毫部署结果。"
@@ -232,5 +241,5 @@ if (!(Test-MafuAdministrator)) {
 } else {
     Write-Output '安装程序当前有管理员权限。请在开始菜单打开「马头输入法游戏候选窗」，让它以普通权限运行。'
 }
-Write-Output '马头输入法已部署。按 Win + 空格选择「马头输入法」。'
-Write-Output '试打 xialumeishan，按 2 应上屏「下鹿没闪」。'
+Write-Output ("马头输入法 {0} 诊断版已部署。按 Win + 空格选择「马头输入法」。" -f $mafuVersion)
+Write-Output '进入窗口化或无边框对局，查看诊断面板。按 Enter 开关聊天框并比较计数。'

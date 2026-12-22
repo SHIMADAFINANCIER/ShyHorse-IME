@@ -4,13 +4,25 @@
 __include: luna_pinyin.schema:/
 __patch:
   - switches/@2/reset: 1
+  # Keep Luna's selector for ordinary pinyin. Only a leading digit starts a number.
+  - "recognizer/patterns/mafu_number": "^[0-9][-+.=0-9A-Za-z]*$"
+  - "engine/processors/@after 0": "lua_processor@*mafu_filter*literal_key"
+  # Observe once, before ascii_composer and the rest of the ordinary key path.
+  - "engine/processors/@before 0": "lua_processor@*mafu_filter*diagnostics"
+  - "engine/translators/@next": "lua_translator@*mafu_filter*literal"
   - mafu.custom:/patch?
 
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.2"
-  description: "中文全拼，首选为原句，后面是可直接上屏的替写。"
+  version: "0.3.1"
+  description: "对局诊断版。显示 Rime 收到的回车次数、按键类别、组合状态和会话标记。"
+
+# Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
+ascii_composer:
+  __include: default:/ascii_composer
+  __patch:
+    switch_key/Caps_Lock: noop
 
 menu:
   page_size: 7

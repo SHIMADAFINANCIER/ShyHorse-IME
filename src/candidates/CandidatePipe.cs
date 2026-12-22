@@ -9,7 +9,31 @@ using System.Threading;
 
 namespace Matou
 {
-    // Receives only a local, one-way, per-user stream of Rime menu snapshots.
+    // Diagnostic messages never contain actual characters or candidate text.
+    internal sealed class DiagnosticSample
+    {
+        static readonly Regex Pattern = new Regex(
+            @"\AD\t([1-9][0-9]{5})\t([0-9]{1,9})\t(enter|keypad|escape|space|backspace|letter|digit|other)\t([01])\t([01])\z");
+        internal readonly int Session, EnterCount;
+        internal readonly string Key;
+        internal readonly bool Composing, Retained;
+
+        DiagnosticSample(GroupCollection data)
+        {
+            Session = int.Parse(data[1].Value);
+            EnterCount = int.Parse(data[2].Value);
+            Key = data[3].Value;
+            Composing = data[4].Value == "1";
+            Retained = data[5].Value == "1";
+        }
+        internal static DiagnosticSample Parse(string line)
+        {
+            var match = Pattern.Match(line);
+            return match.Success ? new DiagnosticSample(match.Groups) : null;
+        }
+    }
+
+    // Receives a local, one-way, per-user stream of menu and diagnostic snapshots.
     // Reading is independent of rendering so UI latency cannot hold up the IME.
     internal sealed class CandidatePipe : IDisposable
     {
@@ -17,18 +41,20 @@ namespace Matou
         readonly object gate = new object();
         readonly string name;
         readonly Action<int,string[]> onMenu;
+        readonly Action<DiagnosticSample> onDiagnostic;
         readonly NamedPipeServerStream[] streams = new NamedPipeServerStream[Slots];
         readonly PipeSecurity policy;
         readonly UTF8Encoding utf = new UTF8Encoding(false, true);
         volatile bool stopped;
         long serial, lastOwner;
 
-        internal CandidatePipe(string channel, Action<int,string[]> onMenu)
+        internal CandidatePipe(string channel, Action<int,string[]> onMenu, Action<DiagnosticSample> onDiagnostic = null)
         {
             if (channel == null || !Regex.IsMatch(channel, @"\A[0-9a-f]{32}\z"))
                 throw new ArgumentException("候选窗的本地通道配置无效。");
             name = "Matou.Candidates." + channel;
             this.onMenu = onMenu;
+            this.onDiagnostic = onDiagnostic;
             policy = new PipeSecurity();
             policy.SetAccessRuleProtection(true, false);
             policy.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
@@ -117,6 +143,29 @@ namespace Matou
                     var line = utf.GetString(data, start, i - start);
                     start = i + 1;
                     if (line == "C") return;
+                    if (line == "H")
+                    {
+                        lock (gate)
+                        {
+                            if (!stopped && lastOwner == owner)
+                            {
+                                lastOwner = 0;
+                                onMenu(-1, new string[0]);
+                            }
+                        }
+                        continue;
+                    }
+                    if (line.StartsWith("D\t", StringComparison.Ordinal))
+                    {
+                        var sample = DiagnosticSample.Parse(line);
+                        if (sample == null) return;
+                        lock (gate)
+                        {
+                            if (stopped) return;
+                            if (onDiagnostic != null) onDiagnostic(sample);
+                        }
+                        continue;
+                    }
                     if (line.Length < 5 || line[0]!='M' || line[1]!='\t' || line[3]!='\t') return;
                     int selected = line[2] - '0';
                     var items = line.Substring(4).Split('\t');

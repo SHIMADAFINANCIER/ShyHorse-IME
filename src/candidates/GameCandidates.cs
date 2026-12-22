@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 namespace Matou
 {
-    // The display never receives keystrokes. Its only inputs are candidate
-    // labels emitted by this user's Rime schema and the foreground bounds.
+    // No keyboard hook. The IME supplies menu snapshots and coarse diagnostic
+    // categories; the tray utility only checks foreground identity and bounds.
     internal static class GameCandidates
     {
         static string Id(string part)
@@ -109,6 +109,7 @@ namespace Matou
         struct Rect { public int Left, Top, Right, Bottom; }
 
         readonly GameCandidateWindow panel = new GameCandidateWindow();
+        readonly GameCandidateWindow diagnostic = new GameCandidateWindow();
         readonly Control dispatcher = new Control();
         readonly CandidatePipe channel;
         readonly NotifyIcon tray;
@@ -119,11 +120,14 @@ namespace Matou
         readonly object gate = new object();
         readonly Stopwatch watch = new Stopwatch();
         bool queued, preview, paused;
+        bool showDiagnostic = true, gameActive;
+        volatile DiagnosticSample latestSample;
+        IntPtr checkedWindow;
+        int checkedPid;
         volatile bool disposed;
         int latestSelection;
         string[] latest;
         IntPtr target;
-        int targetPid;
         static readonly string[] Sample = { "下路没闪", "下鹿没闪", "下路没⚡", "下鹿没⚡", "下路眉山", "下路", "狭路" };
 
         internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo)
@@ -132,15 +136,21 @@ namespace Matou
             this.demo = demo;
             // Create a dispatcher target without ever showing a blank form.
             var handle = dispatcher.Handle;
-            channel = new CandidatePipe(key, OnMenu);
+            channel = new CandidatePipe(key, OnMenu, OnDiagnostic);
             channel.Start();
             menu.Items.Add("预览候选窗", null, delegate { ShowDemo(); });
             var enabled = new ToolStripMenuItem("显示对局候选") { Checked = true, CheckOnClick = true };
             enabled.CheckedChanged += delegate { paused = !enabled.Checked; HidePanel(); };
             menu.Items.Add(enabled);
+            var diagnostics = new ToolStripMenuItem("显示对局诊断  0.3.1") { Checked = true, CheckOnClick = true };
+            diagnostics.CheckedChanged += delegate {
+                showDiagnostic = diagnostics.Checked;
+                if (!showDiagnostic) diagnostic.Dismiss();
+            };
+            menu.Items.Add(diagnostics);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出候选窗", null, delegate { ExitThread(); });
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 游戏候选窗", Visible=true };
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.3.1 诊断版", Visible=true };
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
@@ -173,28 +183,62 @@ namespace Matou
                 queued = false; latest = null;
             }
             if (selected < 0 || rows == null || paused) { if (!preview) HidePanel(); return; }
+            Rectangle area;
+            if (!TryGameBounds(out area)) { HidePanel(); return; }
+            target = checkedWindow; preview = false;
+            clock.Interval = 75;
+            watch.Restart();
+            panel.Present(area, selected, rows);
+        }
+
+        bool TryGameBounds(out Rectangle bounds)
+        {
+            bounds = Rectangle.Empty;
             IntPtr hwnd = GetForegroundWindow();
             int pid;
             if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out pid) == 0 || IsIconic(hwnd))
-            { HidePanel(); return; }
-            if (target != hwnd || pid != targetPid)
+                return false;
+            if (checkedWindow != hwnd || checkedPid != pid)
             {
                 try
                 {
                     using (var app = Process.GetProcessById(pid))
-                        if (!IsMatch(app.ProcessName)) { HidePanel(); return; }
+                        gameActive = IsMatch(app.ProcessName);
                 }
-                catch (ArgumentException) { HidePanel(); return; }
-                catch (InvalidOperationException) { HidePanel(); return; }
-                catch (System.ComponentModel.Win32Exception) { HidePanel(); return; }
+                catch (ArgumentException) { return false; }
+                catch (InvalidOperationException) { return false; }
+                catch (System.ComponentModel.Win32Exception) { return false; }
+                checkedWindow = hwnd;
+                checkedPid = pid;
             }
+            if (!gameActive) return false;
             Rect area; var origin = new Point();
             if (!GetClientRect(hwnd, out area) || !ClientToScreen(hwnd, ref origin) || GetForegroundWindow() != hwnd)
-            { HidePanel(); return; }
-            target = hwnd; targetPid = pid; preview = false;
-            clock.Interval = 75;
-            watch.Restart();
-            panel.Present(new Rectangle(origin.X, origin.Y, area.Right-area.Left, area.Bottom-area.Top), selected, rows);
+                return false;
+            bounds = new Rectangle(origin.X, origin.Y, area.Right-area.Left, area.Bottom-area.Top);
+            return true;
+        }
+
+        void OnDiagnostic(DiagnosticSample sample)
+        {
+            latestSample = sample;
+        }
+
+        static readonly Dictionary<string,string> KeyNames = new Dictionary<string,string> {
+            {"enter","Enter"}, {"keypad","小键盘回车"}, {"letter","字母"}, {"digit","数字"},
+            {"escape","Esc"}, {"space","空格"}, {"backspace","退格"}, {"other","其他"}
+        };
+        internal static string[] Readout(DiagnosticSample sample)
+        {
+            if (sample == null) return new[] {
+                "Enter   —", "等待 Rime 按键", "会话   —   ·   组合未知", "测试缓存   未建立"
+            };
+            return new[] {
+                "Enter   " + sample.EnterCount + " 次",
+                "最近按键   " + KeyNames[sample.Key],
+                "会话   " + sample.Session + (sample.Composing ? "   ·   组合中" : "   ·   未组合"),
+                "测试缓存   ABC   ·   " + (sample.Retained ? "已保留" : "新建")
+            };
         }
 
         internal static bool IsMatch(string processName)
@@ -206,12 +250,16 @@ namespace Matou
             if (disposed) return;
             target = IntPtr.Zero; preview = true;
             watch.Restart();
-            panel.Present(Screen.FromPoint(Cursor.Position).WorkingArea, 1, Sample);
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            panel.Present(area, 1, Sample);
+            if (showDiagnostic)
+                diagnostic.PresentDiagnostic(area, new[] { "Enter   —    预览", "仅演示位置", "请进入游戏对局", "正式计数从按键开始" });
         }
         void HidePanel()
         {
+            if (preview) diagnostic.Dismiss();
             watch.Reset(); preview = false;
-            target = IntPtr.Zero; targetPid = 0;
+            target = IntPtr.Zero;
             if (panel.Displayed) panel.Dismiss();
             if (clock.Interval != 250) clock.Interval = 250;
         }
@@ -222,6 +270,16 @@ namespace Matou
             if (preview) { if (watch.ElapsedMilliseconds > 4000) HidePanel(); return; }
             if (target != IntPtr.Zero && (GetForegroundWindow() != target || IsIconic(target) ||
                 watch.ElapsedMilliseconds > 30000)) HidePanel();
+            // The panel must also be visible when an opening Enter never reaches Rime.
+            if (!showDiagnostic) return;
+            Rectangle bounds;
+            if (!TryGameBounds(out bounds))
+            {
+                if (diagnostic.Displayed) diagnostic.Dismiss();
+                latestSample = null;
+                return;
+            }
+            diagnostic.PresentDiagnostic(bounds, Readout(latestSample));
         }
         protected override void Dispose(bool disposing)
         {
@@ -231,7 +289,7 @@ namespace Matou
                 clock.Stop(); clock.Dispose();
                 channel.Dispose();
                 tray.Visible = false;
-                tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); dispatcher.Dispose();
+                tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); diagnostic.Dispose(); dispatcher.Dispose();
             }
             base.Dispose(disposing);
         }

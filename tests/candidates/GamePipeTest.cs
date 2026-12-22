@@ -105,6 +105,36 @@ internal static class GamePipeTest
     static readonly object Sync = new object();
     static int received, selected = -1;
     static string[] rows = new string[0];
+    static int samples;
+    static DiagnosticSample last;
+    static void OnDiagnostic(DiagnosticSample sample)
+    {
+        lock (Sync)
+        {
+            samples++;
+            last = sample;
+            Monitor.PulseAll(Sync);
+        }
+    }
+    // Never run native code while holding the lock used by the pipe reader.
+    // A key can produce both an initial observation and a composition update.
+    static int ExpectSample(string key, int enters, bool composing, bool retained)
+    {
+        var sw = Stopwatch.StartNew();
+        lock (Sync)
+        {
+            while (samples == 0 || last.Key != key || last.EnterCount != enters ||
+                   last.Composing != composing || last.Retained != retained)
+            {
+                if (sw.ElapsedMilliseconds >= 1800)
+                    throw new Exception("Expected diagnostic " + key + "/" + enters + "/" + composing +
+                        "/" + retained + ", received " + (samples == 0 ? "none" :
+                        last.Key + "/" + last.EnterCount + "/" + last.Composing + "/" + last.Retained));
+                Monitor.Wait(Sync, 30);
+            }
+            return last.Session;
+        }
+    }
     static void OnMenu(int index, string[] data)
     {
         lock (Sync)
@@ -163,22 +193,85 @@ internal static class GamePipeTest
         Press('0' + number);
         Require(TakeCommit() == menu[number - 1], "Wrong candidate committed.");
     }
+    static void CheckLiteral(string text, bool compare, bool cancel)
+    {
+        var menu = TypeFixture(text, compare);
+        Require(menu.Length > 0 && menu[0] == text, "Missing literal candidate for " + text);
+        Press(cancel ? 0xff1b : ' ');
+        Require(TakeCommit() == (cancel ? "" : text), "Unexpected literal commit for " + text);
+        if (compare) Require(CheckMenu("Closed " + text).Length == 0, "Literal menu remained open.");
+    }
     static void NoEvents()
     {
         Thread.Sleep(120);
-        lock (Sync) Require(received == 0, "An excluded client or disabled filter produced pipe traffic.");
+        lock (Sync) Require(received == 0 && samples == 0, "An excluded client or disabled filter produced pipe traffic.");
+    }
+    static void CheckDiagnostics()
+    {
+        const int Return = 0xff0d, KeypadEnter = 0xff8d, Escape = 0xff1b, Release = 0x40000000, Caps = 2;
+        Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
+                "Idle Enter must pass through without submitting text.");
+        int first = ExpectSample("enter", 1, false, false);
+        Require(CheckMenu("Idle Enter").Length == 0, "Idle Enter created a candidate.");
+        RimeProcessKey(session, Return, Release);
+        Press('a');
+        Require(ExpectSample("letter", 1, true, true) == first, "Enter release changed counter or session.");
+        Require(CheckMenu("Key after Enter").Length > 0, "Diagnostics suppressed pinyin.");
+        Press(Escape);
+        Require(ExpectSample("escape", 1, false, true) == first && TakeCommit() == "",
+                "Escape lost the session or committed text.");
+        Require(CheckMenu("Cancel diagnostic").Length == 0, "Escape did not hide candidates.");
+
+        // A lock-modified Return is redispatched within Rime. Count it exactly once.
+        Require(RimeProcessKey(session, 'A', Caps) != 0, "Caps Lock letter not consumed.");
+        ExpectSample("letter", 1, true, true);
+        Require(RimeProcessKey(session, Return, Caps) != 0 && TakeCommit() == "A",
+                "Diagnostic observer interfered with Caps Lock Return.");
+        Require(ExpectSample("enter", 2, false, true) == first, "Session changed on commit.");
+        Require(RimeProcessKey(session, KeypadEnter, 0) == 0 && TakeCommit() == "",
+                "Idle keypad Enter must also pass through.");
+        Require(ExpectSample("keypad", 3, false, true) == first, "Keypad Enter changed session.");
+
+        var original = session;
+        var second = RimeCreateSession();
+        Require(second != IntPtr.Zero && second != original, "Second session unavailable.");
+        try
+        {
+            session = second;
+            Require(RimeSelectSchema(second, "mafu") != 0, "Second schema selection failed.");
+            RimeSetProperty(second, "client_type", "tsf");
+            RimeSetProperty(second, "client_app", "league of legends.exe");
+            Press('7');
+            Require(ExpectSample("digit", 0, true, false) != first, "New session reused a diagnostic ID.");
+            Press(Escape);
+            ExpectSample("escape", 0, false, true);
+            Require(CheckMenu("Second session").Length == 0 && TakeCommit() == "", "Second session not cleared.");
+        }
+        finally
+        {
+            session = original;
+            RimeDestroySession(second);
+        }
+        Press('a');
+        Require(ExpectSample("letter", 3, true, true) == first, "Original session's test cache changed.");
+        Press(Escape);
+        ExpectSample("escape", 3, false, true);
+        Require(CheckMenu("Resume first session").Length == 0 && TakeCommit() == "", "Session restore failed.");
+        Console.WriteLine("PASS idle Enter, release, composition, Caps Lock, keypad, cache and session isolation");
     }
     static void Run(string channel, bool enabled)
     {
         RimeSetProperty(session, "client_type", "tsf");
-        var pipe = new CandidatePipe(channel, OnMenu);
+        var pipe = new CandidatePipe(channel, OnMenu, OnDiagnostic);
         try
         {
             pipe.Start();
             if (!enabled)
             {
                 RimeSetProperty(session, "client_app", "league of legends.exe");
+                RimeProcessKey(session, 0xff0d, 0);
                 Choose(TypeFixture("xialumeishan", false), 2);
+                CheckLiteral("A1", false, false);
                 NoEvents();
                 Console.WriteLine("PASS disabled channel: no events, native selection still works");
                 return;
@@ -186,11 +279,13 @@ internal static class GamePipeTest
             foreach (var app in new[] { "", "notepad.exe", "LeagueClientUx.exe", "otherleague of legends.exe" })
             {
                 RimeSetProperty(session, "client_app", app);
+                RimeProcessKey(session, 0xff0d, 0);
                 Choose(TypeFixture("xialumeishan", false), 2);
             }
             NoEvents();
             Console.WriteLine("PASS no events from desktop apps, unknown apps or the client lobby");
             RimeSetProperty(session, "client_app", @"C:\Demo\Game\League of Legends.exe");
+            CheckDiagnostics();
             var page = TypeFixture("xialumeishan", true);
             Press(0xff54); CheckMenu("Down");
             Require(selected == 1, "Down did not change selection.");
@@ -202,6 +297,12 @@ internal static class GamePipeTest
             Require(CheckMenu("Esc").Length == 0 && TakeCommit().Length == 0, "Escape did not cancel.");
             Console.WriteLine("PASS order, highlighting, paging and Escape match the native engine");
             RimeSetProperty(session, "client_app", "league of legends.exe");
+            CheckLiteral("A", true, false);
+            CheckLiteral("ABC", true, true);
+            CheckLiteral("1", true, true);
+            CheckLiteral("123", true, false);
+            CheckLiteral("A1", true, false);
+            Console.WriteLine("PASS uppercase, digits and mixed literal candidates, Space and Escape");
             Choose(TypeFixture("xialumeishan", true), 3);
             Require(CheckMenu("Committed").Length == 0, "Menu remained after commit.");
             TypeFixture("biesongcaolichayan", true);
