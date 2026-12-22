@@ -1,6 +1,6 @@
-<h1 style="text-align: center;">🐴🐴🐴 马头输入法 (ShyHorse IME) 🐴🐴🐴</h1>
+<h1 align="center">🐴🐴🐴 马头输入法 (ShyHorse IME) 🐴🐴🐴</h1>
 
-<h1 style="text-align: center;">🐴🐴🐴 马虽羞涩，言语犀利 🐴🐴🐴</h1>
+<h1 align="center">🐴🐴🐴 马虽羞涩，言语犀利 🐴🐴🐴</h1>
 
 ## 安装&更新&卸载
 
