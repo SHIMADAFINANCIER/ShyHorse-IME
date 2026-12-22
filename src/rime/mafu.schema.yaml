@@ -1,0 +1,55 @@
+# Rime schema
+# encoding: utf-8
+# Independent Weasel profile. Use the standard simplified Luna spelling engine.
+__include: luna_pinyin.schema:/
+__patch:
+  - switches/@2/reset: 1
+  - mafu.custom:/patch?
+
+schema:
+  schema_id: mafu
+  name: 马头输入法
+  version: "0.2"
+  description: "中文全拼，首选为原句，后面是可直接上屏的替写。"
+
+menu:
+  page_size: 7
+
+translator:
+  dictionary: luna_pinyin
+  prism: mafu
+  enable_user_dict: false
+
+# Use the normal table_translator slot with a private, read-only phrase file.
+custom_phrase:
+  dictionary: ""
+  user_dict: mafu_phrase
+  db_class: stabledb
+  enable_completion: false
+  enable_sentence: false
+  initial_quality: 3
+
+engine:
+  filters:
+    - simplifier@zh_hans
+    - simplifier@zh_hant_hk
+    - simplifier@zh_hant_tw
+    - uniquifier
+    - lua_filter@*mafu_filter
+
+style:
+  inline_preedit: false
+  horizontal: false
+  font_point: 14
+  label_font_point: 11
+  comment_font_point: 11
+  label_format: "%s."
+  candidate_abbreviate_length: 0
+  layout:
+    max_width: 680
+    candidate_spacing: 8
+    hilite_padding: 4
+    margin_x: 12
+    margin_y: 12
+    corner_radius: 10
+    round_corner: 6

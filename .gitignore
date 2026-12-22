@@ -11,13 +11,14 @@
 *.DotSettings.user
 
 # 编译输出、测试工作区和本地小狼毫副本
-/.build/
+.build/
+/dist/
 [Bb]in/
 [Oo]bj/
 TestResults/
 *.pdb
 
-# 安装程序由 tools/Build-Installer.ps1 生成，图标源文件为 src/Horse.xaml
+# 兼容旧目录下的本地编译产物
 /Uninstall.exe
 /installer/*.exe
 /installer/Mafu.ico
@@ -29,14 +30,14 @@ TestResults/
 /ShyHorse-IME*.zip
 
 # Rime 部署缓存、个人词库和本机安装记录
-/rime/build/
-/rime/sync/
-/rime/*.userdb
-/rime/*.userdb.*
-/rime/installation.yaml
-/rime/user.yaml
-/rime/mafu-installed.json
-/rime/default.custom.yaml.before-mafu-*
+**/rime/build/
+**/rime/sync/
+*.userdb
+*.userdb.*
+**/rime/installation.yaml
+**/rime/user.yaml
+mafu-installed.json
+default.custom.yaml.before-mafu-*
 
 # 本地环境变量和签名密钥
 .env

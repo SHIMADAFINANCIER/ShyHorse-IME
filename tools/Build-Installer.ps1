@@ -1,0 +1,49 @@
+﻿$ErrorActionPreference = 'Stop'
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    $fx = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+    $standard = @('/nologo','/warnaserror+','/codepage:65001','/optimize+','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
+    function Build-MafuBinary([string[]]$Options) {
+        & "$fx\csc.exe" @standard @Options
+        if ($LASTEXITCODE) { throw "C# build failed" }
+    }
+    # Only .build/package mirrors the installed layout. Compile tools and tests outside it.
+    $package = Join-Path $PWD '.build\package'
+    $setup = Join-Path $package 'installer'
+    New-Item -ItemType Directory -Force -Path $setup, '.build\tests', "$package\assets" | Out-Null
+    & .\tools\ExportRime.ps1 -Destination "$package\rime"
+    Copy-Item -LiteralPath 'installer\安装马头输入法.cmd','installer\Install-Mafu.ps1','LICENSE','README.md' -Destination $package -Force
+    Copy-Item -LiteralPath 'assets\候选窗预览.png' -Destination "$package\assets" -Force
+    foreach ($script in 'Common','Get-MafuVersion','Register-Mafu','Remove-Mafu') {
+        Copy-Item -LiteralPath "installer\$script.ps1" -Destination $setup -Force
+    }
+    Build-MafuBinary @('/out:.build\IconGen.exe','/r:System.Xaml.dll',"/r:$fx\WPF\WindowsBase.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\PresentationFramework.dll",'tools\MakeIcon.cs')
+    & .\.build\IconGen.exe .\assets\Horse.xaml .\.build\package\installer\Mafu.ico
+    if ($LASTEXITCODE) { throw 'Icon build failed' }
+    $binaryVersion = & .\.build\package\installer\Get-MafuVersion.ps1 -Binary
+    $attribute = '[assembly: System.Reflection.AssemblyVersion("' + $binaryVersion + '")]'
+    Set-Content -LiteralPath '.build\MatouVersion.cs' -Encoding ASCII -Value $attribute
+    # The legacy clipboard app uses the original manifest unchanged.
+    [xml]$manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath 'assets\App.manifest'
+    $manifest.assembly.assemblyIdentity.version = $binaryVersion
+    $manifest.Save((Join-Path $PWD '.build\Matou.manifest'))
+    $common = @('/win32icon:.build\package\installer\Mafu.ico','/win32manifest:.build\Matou.manifest')
+    $control = @('.build\MatouVersion.cs','src\setup\LanguageProfile.cs','src\setup\RimeFiles.cs','src\setup\Confirm.cs','src\setup\Control.cs')
+    $panel = @('/resource:.build\package\installer\Mafu.ico,Mafu.ico','.build\MatouVersion.cs','src\candidates\CandidatePipe.cs','src\candidates\GameCandidateWindow.cs','src\candidates\GameCandidates.cs')
+    Build-MafuBinary ($common + @('/platform:x64','/out:.build\package\installer\MafuControl.exe') + $control)
+    Build-MafuBinary ($common + @('/platform:x86','/out:.build\package\installer\MafuControl32.exe') + $control)
+    Build-MafuBinary ($common + @('/platform:x64','/target:winexe','/out:.build\package\Uninstall.exe','.build\MatouVersion.cs','src\setup\Uninstall.cs'))
+    Build-MafuBinary ($common + @('/platform:x64','/target:winexe','/out:.build\package\installer\MatouCandidates.exe') + $panel)
+    Build-MafuBinary ($common + @('/platform:x64','/main:GameWindowTest','/out:.build\tests\GameWindowTest.exe') + $panel + 'tests\candidates\GameWindowTest.cs')
+    Build-MafuBinary @('/platform:x64','/out:.build\tests\ProfileProbe.exe','src\setup\LanguageProfile.cs','tests\setup\ProfileProbe.cs')
+    Build-MafuBinary @('/platform:x86','/out:.build\tests\ProfileProbe32.exe','src\setup\LanguageProfile.cs','tests\setup\ProfileProbe.cs')
+    Build-MafuBinary @('/platform:x64','/out:.build\tests\MafuNativeTest.exe','tests\setup\NativeImeTest.cs')
+    Build-MafuBinary @('/out:.build\tests\RimeFilesTest.exe','src\setup\RimeFiles.cs','tests\setup\RimeFilesTest.cs')
+    & .\.build\tests\RimeFilesTest.exe
+    if ($LASTEXITCODE) { throw 'Cleanup tests failed' }
+    foreach ($script in Get-ChildItem -LiteralPath '.\installer' -Filter '*.ps1') {
+        $syntax = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$null,[ref]$syntax)
+        if ($syntax) { throw $syntax[0] }
+    }
+} finally { Pop-Location }

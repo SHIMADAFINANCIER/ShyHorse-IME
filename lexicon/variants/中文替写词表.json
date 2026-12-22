@@ -1,0 +1,1575 @@
+{
+  "title": "马头输入法 · 中文替写词表",
+  "description": "整理日常聊天和游戏对局里的替写方式。候选按主要手法分类，仅供选词参考，未经国服实测。",
+  "methods": {
+    "颜文字": "用字符拼出表情或动作，传达整句话的语气。",
+    "字符画": "把整个词指的东西画出来。符号作为整体看，不逐字读。",
+    "表情": "用图标表达意思，或先读出图标名称再借音。",
+    "同音": "按单字的普通话本调比较，声母、韵母、声调都相同。",
+    "换调": "普通话音节相同，换声调或轻声。",
+    "近音": "声母或韵母也有变化，靠整句话辨认。",
+    "形近": "用轮廓或部件相像的另一个字。",
+    "拆字": "把一个字分成几个能单独输入的部件。",
+    "数字": "读出数字的普通话读音，可以忽略声调。",
+    "符号": "读出符号的名称或运算读法。",
+    "字母": "用拼音首字母、完整拼音或字母读音。",
+    "混写": "同一条候选中结合两种以上写法。"
+  },
+  "entries": [
+    {
+      "group": "原例及变体",
+      "source": "屌",
+      "variants": [
+        {
+          "text": "8==D",
+          "method": "字符画",
+          "origin": "用户原例"
+        },
+        {
+          "text": "吊",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "叼",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "雕",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "尸吊",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "字符画适合指物，夸人「很屌」时可选「很叼」。"
+    },
+    {
+      "group": "原例及变体",
+      "source": "鸡巴",
+      "variants": [
+        {
+          "text": "8==D",
+          "method": "字符画",
+          "origin": "用户原例"
+        },
+        {
+          "text": "叽叭",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "机八",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "JB",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "J8",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐔8",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "J 取鸡的首字母，8 读八。"
+    },
+    {
+      "group": "原例及变体",
+      "source": "逼",
+      "variants": [
+        {
+          "text": "(i)",
+          "method": "字符画",
+          "origin": "用户原例"
+        },
+        {
+          "text": "哔",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "比",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "B",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "字符画仅对应粗俗义。「逼团」「逼闪」整词保留。"
+    },
+    {
+      "group": "原例及变体",
+      "source": "你妈",
+      "variants": [
+        {
+          "text": "你蟆",
+          "method": "换调",
+          "origin": "用户原例"
+        },
+        {
+          "text": "你马",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "你麻",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "尼玛",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "你女马",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "你🐴",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "蟆读 má，马读 mǎ。🐴 取「马」的读音。"
+    },
+    {
+      "group": "原例及变体",
+      "source": "家里死完了",
+      "variants": [
+        {
+          "text": "+里4丸了",
+          "method": "混写",
+          "origin": "用户原例"
+        },
+        {
+          "text": "+里4玩了",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "家里4完了",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "家里死丸了",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "家里4丸了",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "家借加号的「加」，死借「四」，完借「丸」或「玩」。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "牛逼",
+      "variants": [
+        {
+          "text": "牛B",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "NB",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "牛比",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "牛批",
+          "method": "近音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐮B",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐮🍺",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "🐮 读牛，🍺 取啤酒的「啤」，近似「批」。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "卧槽",
+      "variants": [
+        {
+          "text": "握槽",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "窝草",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "握草",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "WC",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "卧🌿",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "🌿 在这里读「草」，借「槽」的音。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "我操",
+      "variants": [
+        {
+          "text": "我草",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "我C",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "我🌿",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "我艹",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "读音和用字随口语习惯变化。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "傻逼",
+      "variants": [
+        {
+          "text": "傻B",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "SB",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "沙币",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "煞笔",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "鲨臂",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🦈B",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "鲨臂读 shā bì，两个字都换了声调。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "傻子",
+      "variants": [
+        {
+          "text": "沙子",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "鲨子",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🦈子",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "沙子另有本义，需靠上下文判断。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "垃圾",
+      "variants": [
+        {
+          "text": "辣鸡",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "拉基",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "LJ",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "辣🐔",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「辣鸡」按口语读 là jī。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "废物",
+      "variants": [
+        {
+          "text": "费雾",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "肺雾",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "FW",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "费、肺和废都读 fèi，雾和物都读 wù。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "菜鸡",
+      "variants": [
+        {
+          "text": "蔡姬",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "菜机",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "菜🐔",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🥬🐔",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "两个图标各对应一个字。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "菜鸟",
+      "variants": [
+        {
+          "text": "蔡鸟",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "菜🐦",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🥬🐦",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "也可以只用图标替换「鸟」。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "滚蛋",
+      "variants": [
+        {
+          "text": "衮蛋",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "氵衮蛋",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "滚🥚",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "衮🥚",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "可只替换其中一个字。"
+    },
+    {
+      "group": "聊天用词",
+      "source": "闭嘴",
+      "variants": [
+        {
+          "text": "必嘴",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "闭👄",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🤐",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "🤐 表达整句意思，不逐字读。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "无语",
+      "variants": [
+        {
+          "text": "-_-",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "（－_－）",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "😑",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "平直嘴形表达无话可说。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "哭",
+      "variants": [
+        {
+          "text": "T_T",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "QAQ",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "😭",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "T 像带泪痕的眼睛。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "笑",
+      "variants": [
+        {
+          "text": "^_^",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "XD",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "😂",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "XD 需要歪头看。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "惊讶",
+      "variants": [
+        {
+          "text": "Σ(°△°)",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "O_O",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "😮",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "圆眼或张嘴表达吃惊。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "跪了",
+      "variants": [
+        {
+          "text": "orz",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "OTZ",
+          "method": "颜文字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🙇",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "字母分别画出头、躯干和跪着的腿。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "加油",
+      "variants": [
+        {
+          "text": "+油",
+          "method": "符号",
+          "origin": "补充示例"
+        },
+        {
+          "text": "+U",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "💪",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "加号读加，U 借「油」的近音。"
+    },
+    {
+      "group": "情绪和互动",
+      "source": "拜拜",
+      "variants": [
+        {
+          "text": "88",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "BB",
+          "method": "字母",
+          "origin": "补充示例"
+        },
+        {
+          "text": "👋",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "8 读 bā，近似「拜」的读音。"
+    },
+    {
+      "group": "对局短句",
+      "source": "别送",
+      "variants": [
+        {
+          "text": "别宋",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "别颂",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "别辶关",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "保留「别」，维持否定的意思。"
+    },
+    {
+      "group": "对局短句",
+      "source": "下路",
+      "variants": [
+        {
+          "text": "下鹿",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "夏路",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "⬇️路",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "下🦌",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "🦌 读鹿，与路同音。"
+    },
+    {
+      "group": "对局短句",
+      "source": "中路",
+      "variants": [
+        {
+          "text": "钟路",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "中鹿",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "中🦌",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "也能与上路、下路共用「鹿」。"
+    },
+    {
+      "group": "对局短句",
+      "source": "打野",
+      "variants": [
+        {
+          "text": "打也",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "打里予",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "DY",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「野」拆成里、予。"
+    },
+    {
+      "group": "对局短句",
+      "source": "辅助",
+      "variants": [
+        {
+          "text": "斧助",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "付助",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "FZ",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "字母按中文拼音首字母取。"
+    },
+    {
+      "group": "对局短句",
+      "source": "兵线",
+      "variants": [
+        {
+          "text": "乒线",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "乓线",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "冰线",
+          "method": "同音",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "乒、乓靠字形，冰靠读音。"
+    },
+    {
+      "group": "对局短句",
+      "source": "草丛",
+      "variants": [
+        {
+          "text": "🌿丛",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "艹早丛",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "曹丛",
+          "method": "换调",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "🌿 取草的意思。"
+    },
+    {
+      "group": "对局短句",
+      "source": "插眼",
+      "variants": [
+        {
+          "text": "叉眼",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "插目艮",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "插👁️",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "叉取「叉子」里的 chā。"
+    },
+    {
+      "group": "对局短句",
+      "source": "打龙",
+      "variants": [
+        {
+          "text": "打🐉",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "打隆",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "扌丁🐉",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "可以把动词留下，只换对象。"
+    },
+    {
+      "group": "对局短句",
+      "source": "闪现",
+      "variants": [
+        {
+          "text": "闪线",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "闪献",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "⚡",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "SX",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "⚡ 表达整个技能名。"
+    },
+    {
+      "group": "对局短句",
+      "source": "没闪",
+      "variants": [
+        {
+          "text": "梅闪",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "没⚡",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "梅⚡",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "结合前后文判断「没」的读音。"
+    },
+    {
+      "group": "对局短句",
+      "source": "等一下",
+      "variants": [
+        {
+          "text": "等1下",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "等一夏",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "等1夏",
+          "method": "混写",
+          "origin": "补充示例"
+        },
+        {
+          "text": "=一下",
+          "method": "符号",
+          "origin": "补充示例"
+        },
+        {
+          "text": "=1下",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "等号借「等」这个读音，1 表示一。"
+    },
+    {
+      "group": "对局短句",
+      "source": "一起打龙",
+      "variants": [
+        {
+          "text": "1起打龙",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "一起打🐉",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "1起打🐉",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "两个替换点相隔，中间原样保留。"
+    },
+    {
+      "group": "对局短句",
+      "source": "下路没闪",
+      "variants": [
+        {
+          "text": "下鹿没闪",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "下路没⚡",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "下鹿没⚡",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "只替换「路」和「闪」，保留其他字。"
+    },
+    {
+      "group": "对局短句",
+      "source": "草里插眼",
+      "variants": [
+        {
+          "text": "🌿里插👁️",
+          "method": "表情",
+          "origin": "补充示例"
+        },
+        {
+          "text": "草里插目艮",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🌿里插目艮",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "同一句可选图标或拆字。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "家",
+      "variants": [
+        {
+          "text": "佳",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "嘉",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "加",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "+",
+          "method": "符号",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "加号读 jiā。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "死",
+      "variants": [
+        {
+          "text": "4",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "④",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "四",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "寺",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "💀",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "4 是借音，💀 是表义。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "完",
+      "variants": [
+        {
+          "text": "丸",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "玩",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "顽",
+          "method": "同音",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "三个候选都读 wán。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "你",
+      "variants": [
+        {
+          "text": "尼",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "泥",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "亻尔",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「尼」「泥」读 ní。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "妈",
+      "variants": [
+        {
+          "text": "蟆",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "马",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "码",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "玛",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "麻",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "女马",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐴",
+          "method": "混写",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "女马按左右部件拆开，🐴 先读马再换调。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "爸",
+      "variants": [
+        {
+          "text": "霸",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "八",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "8",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "父巴",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "父巴按上下部件拆开。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "爹",
+      "variants": [
+        {
+          "text": "跌",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "叠",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "碟",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "父多",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「叠」在游戏里也可以指叠层。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "鸡",
+      "variants": [
+        {
+          "text": "机",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "基",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "姬",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "叽",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "又鸟",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐔",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "简体字「鸡」可拆成又、鸟。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "巴",
+      "variants": [
+        {
+          "text": "八",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "叭",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "8",
+          "method": "数字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "巳",
+          "method": "形近",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "同一个 8 也能借给「爸」和「吧」。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "操",
+      "variants": [
+        {
+          "text": "草",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "槽",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "曹",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "澡",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "扌喿",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "C",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "操、澡右部相同。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "骂",
+      "variants": [
+        {
+          "text": "码",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "马",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "口口马",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "上面两个口，下面一个马。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "滚",
+      "variants": [
+        {
+          "text": "衮",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "氵衮",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "gun",
+          "method": "字母",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「衮」本身就读 gǔn。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "蠢",
+      "variants": [
+        {
+          "text": "纯",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "春虫虫",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "从上到下读部件。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "菜",
+      "variants": [
+        {
+          "text": "蔡",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "采",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "艹采",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🥬",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "可复用于「菜鸡」「菜鸟」。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "狗",
+      "variants": [
+        {
+          "text": "苟",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "勾",
+          "method": "换调",
+          "origin": "补充示例"
+        },
+        {
+          "text": "犭句",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐶",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "「苟」也能表示暂时避战。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "送",
+      "variants": [
+        {
+          "text": "宋",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "颂",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "讼",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "辶关",
+          "method": "拆字",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "宋、颂、讼都读 sòng。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "坑",
+      "variants": [
+        {
+          "text": "土亢",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "抗",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "炕",
+          "method": "形近",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "保留右部「亢」可做形近替换。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "人",
+      "variants": [
+        {
+          "text": "入",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "亻",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "仁",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "👤",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "人、入的两笔交接位置不同。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "打",
+      "variants": [
+        {
+          "text": "扌丁",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "钉",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "搭",
+          "method": "换调",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "优先保留常用动词，避免整句难读。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "眼",
+      "variants": [
+        {
+          "text": "目艮",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "狠",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "银",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "👁️",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "在对局里通常指用来提供视野的守卫。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "闪",
+      "variants": [
+        {
+          "text": "门人",
+          "method": "拆字",
+          "origin": "补充示例"
+        },
+        {
+          "text": "⚡",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "⚡ 在对局里可表示闪现。"
+    },
+    {
+      "group": "单字拆解",
+      "source": "龙",
+      "variants": [
+        {
+          "text": "隆",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "笼",
+          "method": "同音",
+          "origin": "补充示例"
+        },
+        {
+          "text": "尤",
+          "method": "形近",
+          "origin": "补充示例"
+        },
+        {
+          "text": "🐉",
+          "method": "表情",
+          "origin": "补充示例"
+        }
+      ],
+      "note": "笼可读 lóng，例如「鸟笼」。"
+    }
+  ]
+}
