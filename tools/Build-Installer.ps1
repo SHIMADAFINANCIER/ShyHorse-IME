@@ -12,7 +12,7 @@ try {
     $setup = Join-Path $package 'installer'
     New-Item -ItemType Directory -Force -Path $setup, '.build\tests', "$package\assets" | Out-Null
     & .\tools\ExportRime.ps1 -Destination "$package\rime"
-    Copy-Item -LiteralPath 'installer\安装马头输入法.cmd','installer\Install-Mafu.ps1','LICENSE','README.md' -Destination $package -Force
+    Copy-Item -LiteralPath 'installer\安装马头输入法.cmd','installer\Install-Mafu.ps1','LICENSE','README.md','分段输入说明.txt' -Destination $package -Force
     Copy-Item -LiteralPath 'assets\候选窗预览.png' -Destination "$package\assets" -Force
     foreach ($script in 'Common','Get-MafuVersion','Register-Mafu','Remove-Mafu') {
         Copy-Item -LiteralPath "installer\$script.ps1" -Destination $setup -Force

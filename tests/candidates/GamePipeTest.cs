@@ -105,34 +105,34 @@ internal static class GamePipeTest
     static readonly object Sync = new object();
     static int received, selected = -1;
     static string[] rows = new string[0];
-    static int samples;
-    static DiagnosticSample last;
-    static void OnDiagnostic(DiagnosticSample sample)
+    static SegmentProgress progress;
+    static void OnProgress(SegmentProgress sample)
     {
         lock (Sync)
         {
-            samples++;
-            last = sample;
+            received++;
+            progress = sample;
             Monitor.PulseAll(Sync);
         }
     }
-    // Never run native code while holding the lock used by the pipe reader.
-    // A key can produce both an initial observation and a composition update.
-    static int ExpectSample(string key, int enters, bool composing, bool retained)
+    // Progress and menu packets arrive independently. Earlier prefixes can also
+    // produce previews, so wait for the expected text as well as the phase.
+    static void ExpectProgress(string phase, int index = 0, string text = "")
     {
         var sw = Stopwatch.StartNew();
         lock (Sync)
         {
-            while (samples == 0 || last.Key != key || last.EnterCount != enters ||
-                   last.Composing != composing || last.Retained != retained)
+            while (true)
             {
+                if (phase == null ? progress == null :
+                    progress != null && progress.Phase == phase && progress.Index == index &&
+                    progress.Total == 2 && progress.Text.Contains(text)) return;
                 if (sw.ElapsedMilliseconds >= 1800)
-                    throw new Exception("Expected diagnostic " + key + "/" + enters + "/" + composing +
-                        "/" + retained + ", received " + (samples == 0 ? "none" :
-                        last.Key + "/" + last.EnterCount + "/" + last.Composing + "/" + last.Retained));
+                    throw new Exception("Expected " + (phase ?? "clear") + " " + index + " " + text +
+                        ", got " + (progress == null ? "clear" :
+                        progress.Phase + " " + progress.Index + "/" + progress.Total + " " + progress.Text));
                 Monitor.Wait(Sync, 30);
             }
-            return last.Session;
         }
     }
     static void OnMenu(int index, string[] data)
@@ -204,65 +204,83 @@ internal static class GamePipeTest
     static void NoEvents()
     {
         Thread.Sleep(120);
-        lock (Sync) Require(received == 0 && samples == 0, "An excluded client or disabled filter produced pipe traffic.");
+        lock (Sync) Require(received == 0, "An excluded client or disabled filter produced pipe traffic.");
     }
-    static void CheckDiagnostics()
+    static void PickFirst(int trigger)
     {
-        const int Return = 0xff0d, KeypadEnter = 0xff8d, Escape = 0xff1b, Release = 0x40000000, Caps = 2;
+        TypeFixture("xialumeishan", true);
+        ExpectProgress("preview", 1, "没闪");
+        Press(trigger);
+        Require(TakeCommit() == "", "Entering segmented selection committed the phrase.");
+        ExpectProgress("pick", 1, "下路");
+        var first = CheckMenu("First segment");
+        Require(first.Length > 1 && first[0] == "下路" && first[1] == "下鹿", "Wrong first segment choices.");
+        Press('2');
+        Require(TakeCommit() == "", "First choice was committed before the last selection.");
+        ExpectProgress("pick", 2, "没闪");
+        var second = CheckMenu("Second segment");
+        Require(second.Length > 1 && second[0] == "没闪", "Wrong second segment choices.");
+    }
+
+    static void CheckSegments()
+    {
+        const int Return = 0xff0d, Tab = 0xff09, Escape = 0xff1b, Backspace = 0xff08;
+        PickFirst('8');
+        Press(' ');
+        Require(TakeCommit() == "下鹿", "Expected only the selected first segment.");
+        Require(CheckMenu("Selection complete").Length == 0, "Segment menu remained open.");
+        ExpectProgress("sent", 1, "下鹿");
         Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
-                "Idle Enter must pass through without submitting text.");
-        int first = ExpectSample("enter", 1, false, false);
-        Require(CheckMenu("Idle Enter").Length == 0, "Idle Enter created a candidate.");
-        RimeProcessKey(session, Return, Release);
-        Press('a');
-        Require(ExpectSample("letter", 1, true, true) == first, "Enter release changed counter or session.");
-        Require(CheckMenu("Key after Enter").Length > 0, "Diagnostics suppressed pinyin.");
-        Press(Escape);
-        Require(ExpectSample("escape", 1, false, true) == first && TakeCommit() == "",
-                "Escape lost the session or committed text.");
-        Require(CheckMenu("Cancel diagnostic").Length == 0, "Escape did not hide candidates.");
+                "Enter should pass through without a commit.");
+        ExpectProgress("ready", 2, "没闪");
+        // The game can reopen chat without delivering another Return to Rime.
+        Press(' ');
+        Require(TakeCommit() == "没闪", "Space did not retrieve the remaining segment.");
+        ExpectProgress("done", 2, "没闪");
+        Require(CheckMenu("After last segment").Length == 0, "Space opened a spurious candidate.");
+        RimeProcessKey(session, Return, 0);
+        Require(TakeCommit() == "", "A completed queue replayed input.");
+        Console.WriteLine("PASS preview, per-segment selection, Enter passthrough and Space retrieval");
 
-        // A lock-modified Return is redispatched within Rime. Count it exactly once.
-        Require(RimeProcessKey(session, 'A', Caps) != 0, "Caps Lock letter not consumed.");
-        ExpectSample("letter", 1, true, true);
-        Require(RimeProcessKey(session, Return, Caps) != 0 && TakeCommit() == "A",
-                "Diagnostic observer interfered with Caps Lock Return.");
-        Require(ExpectSample("enter", 2, false, true) == first, "Session changed on commit.");
-        Require(RimeProcessKey(session, KeypadEnter, 0) == 0 && TakeCommit() == "",
-                "Idle keypad Enter must also pass through.");
-        Require(ExpectSample("keypad", 3, false, true) == first, "Keypad Enter changed session.");
-
-        var original = session;
-        var second = RimeCreateSession();
-        Require(second != IntPtr.Zero && second != original, "Second session unavailable.");
-        try
-        {
-            session = second;
-            Require(RimeSelectSchema(second, "mafu") != 0, "Second schema selection failed.");
-            RimeSetProperty(second, "client_type", "tsf");
-            RimeSetProperty(second, "client_app", "league of legends.exe");
-            Press('7');
-            Require(ExpectSample("digit", 0, true, false) != first, "New session reused a diagnostic ID.");
-            Press(Escape);
-            ExpectSample("escape", 0, false, true);
-            Require(CheckMenu("Second session").Length == 0 && TakeCommit() == "", "Second session not cleared.");
-        }
-        finally
-        {
-            session = original;
-            RimeDestroySession(second);
-        }
-        Press('a');
-        Require(ExpectSample("letter", 3, true, true) == first, "Original session's test cache changed.");
+        PickFirst(Tab);
+        Press(Backspace);
+        ExpectProgress("pick", 1, "下路");
+        Require(TakeCommit() == "" && CheckMenu("Previous part").First() == "下路", "Backspace did not rewind.");
+        Press(Backspace);
+        ExpectProgress("preview", 1, "没闪");
+        Require(TakeCommit() == "" && CheckMenu("Full phrase").First() == "下路没闪", "Missing original phrase.");
+        Press('8');
+        ExpectProgress("pick", 1, "下路");
         Press(Escape);
-        ExpectSample("escape", 3, false, true);
-        Require(CheckMenu("Resume first session").Length == 0 && TakeCommit() == "", "Session restore failed.");
-        Console.WriteLine("PASS idle Enter, release, composition, Caps Lock, keypad, cache and session isolation");
+        Require(TakeCommit() == "", "Escape committed a partial selection.");
+        Require(CheckMenu("Cancelled selection").Length == 0, "Escape left a segment menu.");
+        ExpectProgress(null);
+
+        PickFirst('8');
+        Press(' ');
+        Require(TakeCommit() == "下鹿", "Missing first segment before cancellation.");
+        Require(RimeProcessKey(session, Return, 0) == 0, "Enter was consumed.");
+        ExpectProgress("ready", 2, "没闪");
+        RimeProcessKey(session, Escape, 0);
+        ExpectProgress(null);
+        Require(TakeCommit() == "", "Escape committed a queued segment.");
+        RimeProcessKey(session, ' ', 0);
+        var afterCancel = TakeCommit();
+        Require(afterCancel == "" || afterCancel == " ", "Stale segment after Escape.");
+
+        for (int index = 1; index <= 7; index++)
+        {
+            var menu = TypeFixture("a", true);
+            Require(menu.Length >= index, "Missing pinyin candidate " + index);
+            Choose(menu, index);
+            CheckMenu("Ordinary numeric selection");
+        }
+        Console.WriteLine("PASS Tab entry, Backspace, Escape during selection and retrieval, normal keys 1-7");
     }
     static void Run(string channel, bool enabled)
     {
         RimeSetProperty(session, "client_type", "tsf");
-        var pipe = new CandidatePipe(channel, OnMenu, OnDiagnostic);
+        var pipe = new CandidatePipe(channel, OnMenu, OnProgress);
         try
         {
             pipe.Start();
@@ -285,7 +303,7 @@ internal static class GamePipeTest
             NoEvents();
             Console.WriteLine("PASS no events from desktop apps, unknown apps or the client lobby");
             RimeSetProperty(session, "client_app", @"C:\Demo\Game\League of Legends.exe");
-            CheckDiagnostics();
+            CheckSegments();
             var page = TypeFixture("xialumeishan", true);
             Press(0xff54); CheckMenu("Down");
             Require(selected == 1, "Down did not change selection.");

@@ -9,31 +9,33 @@ using System.Threading;
 
 namespace Matou
 {
-    // Diagnostic messages never contain actual characters or candidate text.
-    internal sealed class DiagnosticSample
+    // Only the two strings currently needed for display cross the local pipe.
+    // The queue and every decision about committing text stay inside Rime.
+    internal sealed class SegmentProgress
     {
-        static readonly Regex Pattern = new Regex(
-            @"\AD\t([1-9][0-9]{5})\t([0-9]{1,9})\t(enter|keypad|escape|space|backspace|letter|digit|other)\t([01])\t([01])\z");
-        internal readonly int Session, EnterCount;
-        internal readonly string Key;
-        internal readonly bool Composing, Retained;
+        static readonly Regex Packet = new Regex(
+            @"\AP\t(preview|pick|sent|ready|done)\t([1-9][0-9]?)\t([1-9][0-9]?)\t([^\p{Cc}\u2028\u2029]{1,1536})\t([^\p{Cc}\u2028\u2029]{0,1536})\z");
+        internal readonly string Phase, Text, Detail;
+        internal readonly int Index, Total;
 
-        DiagnosticSample(GroupCollection data)
+        SegmentProgress(GroupCollection data)
         {
-            Session = int.Parse(data[1].Value);
-            EnterCount = int.Parse(data[2].Value);
-            Key = data[3].Value;
-            Composing = data[4].Value == "1";
-            Retained = data[5].Value == "1";
+            Phase = data[1].Value;
+            Index = int.Parse(data[2].Value);
+            Total = int.Parse(data[3].Value);
+            Text = data[4].Value;
+            Detail = data[5].Value;
         }
-        internal static DiagnosticSample Parse(string line)
+        internal static SegmentProgress Parse(string line)
         {
-            var match = Pattern.Match(line);
-            return match.Success ? new DiagnosticSample(match.Groups) : null;
+            var match = Packet.Match(line);
+            if (!match.Success) return null;
+            var value = new SegmentProgress(match.Groups);
+            return value.Index <= value.Total && value.Total <= 32 ? value : null;
         }
     }
 
-    // Receives a local, one-way, per-user stream of menu and diagnostic snapshots.
+    // Receives a local, one-way, per-user stream of menu and progress snapshots.
     // Reading is independent of rendering so UI latency cannot hold up the IME.
     internal sealed class CandidatePipe : IDisposable
     {
@@ -41,20 +43,20 @@ namespace Matou
         readonly object gate = new object();
         readonly string name;
         readonly Action<int,string[]> onMenu;
-        readonly Action<DiagnosticSample> onDiagnostic;
+        readonly Action<SegmentProgress> onProgress;
         readonly NamedPipeServerStream[] streams = new NamedPipeServerStream[Slots];
         readonly PipeSecurity policy;
         readonly UTF8Encoding utf = new UTF8Encoding(false, true);
         volatile bool stopped;
-        long serial, lastOwner;
+        long serial, menuOwner, progressOwner;
 
-        internal CandidatePipe(string channel, Action<int,string[]> onMenu, Action<DiagnosticSample> onDiagnostic = null)
+        internal CandidatePipe(string channel, Action<int,string[]> onMenu, Action<SegmentProgress> onProgress = null)
         {
             if (channel == null || !Regex.IsMatch(channel, @"\A[0-9a-f]{32}\z"))
                 throw new ArgumentException("候选窗的本地通道配置无效。");
             name = "Matou.Candidates." + channel;
             this.onMenu = onMenu;
-            this.onDiagnostic = onDiagnostic;
+            this.onProgress = onProgress;
             policy = new PipeSecurity();
             policy.SetAccessRuleProtection(true, false);
             policy.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
@@ -115,10 +117,10 @@ namespace Matou
                 {
                     lock (gate)
                     {
-                        if (owner != 0 && owner == lastOwner && !stopped)
+                        if (owner != 0 && !stopped)
                         {
-                            lastOwner = 0;
-                            onMenu(-1, new string[0]);
+                            ClearMenu(owner);
+                            ClearProgress(owner);
                         }
                         if (pipe != null) pipe.Dispose();
                         streams[id] = null;
@@ -128,9 +130,26 @@ namespace Matou
             }
         }
 
+        // Called under gate. A superseded client closing must not hide the
+        // current client's view. A menu can close while its queue stays valid.
+        void ClearMenu(long owner)
+        {
+            if (menuOwner != owner) return;
+            menuOwner = 0;
+            onMenu(-1, new string[0]);
+        }
+
+        void ClearProgress(long owner)
+        {
+            if (progressOwner != owner) return;
+            progressOwner = 0;
+            if (onProgress != null) onProgress(null);
+        }
+
         void ReadPackets(Stream stream, long owner)
         {
-            var data = new byte[12288];
+            // Seven strings of 1536 UTF-16 units, up to three UTF-8 bytes per unit.
+            var data = new byte[7 * 1536 * 3 + 32];
             int used = 0;
             while (!stopped && used < data.Length)
             {
@@ -143,26 +162,25 @@ namespace Matou
                     var line = utf.GetString(data, start, i - start);
                     start = i + 1;
                     if (line == "C") return;
-                    if (line == "H")
+                    if (line == "H" || line == "X")
                     {
-                        lock (gate)
-                        {
-                            if (!stopped && lastOwner == owner)
-                            {
-                                lastOwner = 0;
-                                onMenu(-1, new string[0]);
-                            }
-                        }
-                        continue;
-                    }
-                    if (line.StartsWith("D\t", StringComparison.Ordinal))
-                    {
-                        var sample = DiagnosticSample.Parse(line);
-                        if (sample == null) return;
                         lock (gate)
                         {
                             if (stopped) return;
-                            if (onDiagnostic != null) onDiagnostic(sample);
+                            if (line == "H") ClearMenu(owner);
+                            else ClearProgress(owner);
+                        }
+                        continue;
+                    }
+                    if (line.StartsWith("P\t", StringComparison.Ordinal))
+                    {
+                        var value = SegmentProgress.Parse(line);
+                        if (value == null) return;
+                        lock (gate)
+                        {
+                            if (stopped) return;
+                            progressOwner = owner;
+                            if (onProgress != null) onProgress(value);
                         }
                         continue;
                     }
@@ -171,11 +189,11 @@ namespace Matou
                     var items = line.Substring(4).Split('\t');
                     if (items.Length > 7 || selected < 0 || selected >= items.Length) return;
                     foreach (string item in items)
-                        if (item.Length > 1536 || item.Length == 0 || item.IndexOf('\0') >= 0) return;
+                        if (item.Length > 1536 || item.Length == 0 || Regex.IsMatch(item, @"[\p{Cc}\u2028\u2029]")) return;
                     lock (gate)
                     {
                         if (stopped) return;
-                        lastOwner = owner;
+                        menuOwner = owner;
                         onMenu(selected, items);
                     }
                 }

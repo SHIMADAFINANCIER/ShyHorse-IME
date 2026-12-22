@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 namespace Matou
 {
-    // No keyboard hook. The IME supplies menu snapshots and coarse diagnostic
-    // categories; the tray utility only checks foreground identity and bounds.
+    // No keyboard hook. The IME supplies menu and progress snapshots.
+    // The tray utility only checks foreground identity and bounds.
     internal static class GameCandidates
     {
         static string Id(string part)
@@ -109,7 +109,7 @@ namespace Matou
         struct Rect { public int Left, Top, Right, Bottom; }
 
         readonly GameCandidateWindow panel = new GameCandidateWindow();
-        readonly GameCandidateWindow diagnostic = new GameCandidateWindow();
+        readonly GameCandidateWindow progress = new GameCandidateWindow();
         readonly Control dispatcher = new Control();
         readonly CandidatePipe channel;
         readonly NotifyIcon tray;
@@ -118,17 +118,18 @@ namespace Matou
         readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
         readonly EventWaitHandle stop, demo;
         readonly object gate = new object();
-        readonly Stopwatch watch = new Stopwatch();
-        bool queued, preview, paused;
-        bool showDiagnostic = true, gameActive;
-        volatile DiagnosticSample latestSample;
+        readonly Stopwatch menuAge = new Stopwatch(), progressAge = new Stopwatch();
+        int progressLifetime;
+        bool queued, preview, paused, gameActive, menuChanged, progressChanged;
+        bool showProgress = true;
+        SegmentProgress latestProgress;
         IntPtr checkedWindow;
         int checkedPid;
         volatile bool disposed;
         int latestSelection;
         string[] latest;
         IntPtr target;
-        static readonly string[] Sample = { "下路没闪", "下鹿没闪", "下路没⚡", "下鹿没⚡", "下路眉山", "下路", "狭路" };
+        static readonly string[] Sample = { "没闪", "梅闪", "没⚡", "梅⚡" };
 
         internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo)
         {
@@ -136,40 +137,61 @@ namespace Matou
             this.demo = demo;
             // Create a dispatcher target without ever showing a blank form.
             var handle = dispatcher.Handle;
-            channel = new CandidatePipe(key, OnMenu, OnDiagnostic);
+            channel = new CandidatePipe(key, OnMenu, OnProgress);
             channel.Start();
             menu.Items.Add("预览候选窗", null, delegate { ShowDemo(); });
             var enabled = new ToolStripMenuItem("显示对局候选") { Checked = true, CheckOnClick = true };
-            enabled.CheckedChanged += delegate { paused = !enabled.Checked; HidePanel(); };
-            menu.Items.Add(enabled);
-            var diagnostics = new ToolStripMenuItem("显示对局诊断  0.3.1") { Checked = true, CheckOnClick = true };
-            diagnostics.CheckedChanged += delegate {
-                showDiagnostic = diagnostics.Checked;
-                if (!showDiagnostic) diagnostic.Dismiss();
+            enabled.CheckedChanged += delegate {
+                paused = !enabled.Checked;
+                if (preview) HideAll();
+                else if (paused) HideMenu();
             };
-            menu.Items.Add(diagnostics);
+            menu.Items.Add(enabled);
+            var segments = new ToolStripMenuItem("显示分段进度") { Checked = true, CheckOnClick = true };
+            segments.CheckedChanged += delegate {
+                showProgress = segments.Checked;
+                if (!showProgress) HideProgress();
+            };
+            menu.Items.Add(segments);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出候选窗", null, delegate { ExitThread(); });
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.3.1 诊断版", Visible=true };
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.4 分段输入", Visible=true };
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
             clock.Start();
         }
 
-        // Never let a slow screen backlog old strings. Queue one callback
-        // and replace its payload when several updates arrive in a burst.
+        // Coalesce the latest state of each surface independently. For example,
+        // the final menu hide and first progress update may reach the same tick.
         void OnMenu(int index, string[] rows)
         {
-            if (disposed) return;
             lock (gate)
             {
+                if (disposed) return;
                 latestSelection = index; latest = rows;
-                if (queued) return;
-                queued = true;
+                menuChanged = true;
+                PostDisplay();
             }
+        }
+
+        void OnProgress(SegmentProgress value)
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                latestProgress = value;
+                progressChanged = true;
+                PostDisplay();
+            }
+        }
+
+        void PostDisplay()
+        {
+            if (queued) return;
+            queued = true;
             try { dispatcher.BeginInvoke(new Action(DisplayLatest)); }
-            catch (InvalidOperationException) { }
+            catch (InvalidOperationException) { queued = false; }
         }
 
         void DisplayLatest()
@@ -177,18 +199,46 @@ namespace Matou
             if (disposed) return;
             int selected;
             string[] rows;
+            bool updateMenu, updateProgress;
+            SegmentProgress state;
             lock (gate)
             {
                 selected = latestSelection; rows = latest;
-                queued = false; latest = null;
+                state = latestProgress;
+                updateMenu = menuChanged;
+                updateProgress = progressChanged;
+                queued = menuChanged = progressChanged = false;
+                latest = null; latestProgress = null;
             }
-            if (selected < 0 || rows == null || paused) { if (!preview) HidePanel(); return; }
+            bool renderMenu = updateMenu && !paused && selected >= 0 && rows != null && rows.Length > 0;
+            bool renderProgress = updateProgress && showProgress && state != null;
+            if (!renderMenu && !renderProgress)
+            {
+                if (preview) return;
+                if (updateMenu) HideMenu();
+                if (updateProgress) HideProgress();
+                ResetTimerIfIdle();
+                return;
+            }
             Rectangle area;
-            if (!TryGameBounds(out area)) { HidePanel(); return; }
-            target = checkedWindow; preview = false;
+            if (!TryGameBounds(out area)) { if (!preview) HideAll(); return; }
+            if (preview || (target != IntPtr.Zero && target != checkedWindow)) HideAll();
+            target = checkedWindow;
             clock.Interval = 75;
-            watch.Restart();
-            panel.Present(area, selected, rows);
+            if (renderMenu)
+            {
+                menuAge.Restart();
+                panel.Present(area, selected, rows);
+            }
+            else if (updateMenu) HideMenu();
+            if (renderProgress)
+            {
+                progressLifetime = state.Phase == "done" ? 1500 : 60000;
+                progressAge.Restart();
+                progress.PresentProgress(area, Readout(state));
+            }
+            else if (updateProgress) HideProgress();
+            ResetTimerIfIdle();
         }
 
         bool TryGameBounds(out Rectangle bounds)
@@ -219,26 +269,30 @@ namespace Matou
             return true;
         }
 
-        void OnDiagnostic(DiagnosticSample sample)
+        internal static string[] Readout(SegmentProgress state)
         {
-            latestSample = sample;
-        }
-
-        static readonly Dictionary<string,string> KeyNames = new Dictionary<string,string> {
-            {"enter","Enter"}, {"keypad","小键盘回车"}, {"letter","字母"}, {"digit","数字"},
-            {"escape","Esc"}, {"space","空格"}, {"backspace","退格"}, {"other","其他"}
-        };
-        internal static string[] Readout(DiagnosticSample sample)
-        {
-            if (sample == null) return new[] {
-                "Enter   —", "等待 Rime 按键", "会话   —   ·   组合未知", "测试缓存   未建立"
-            };
-            return new[] {
-                "Enter   " + sample.EnterCount + " 次",
-                "最近按键   " + KeyNames[sample.Key],
-                "会话   " + sample.Session + (sample.Composing ? "   ·   组合中" : "   ·   未组合"),
-                "测试缓存   ABC   ·   " + (sample.Retained ? "已保留" : "新建")
-            };
+            string position = "   " + state.Index + " / " + state.Total;
+            switch (state.Phase)
+            {
+                case "preview":
+                    return new[] { "可分 " + state.Total + " 段", state.Text,
+                        "按 8 或 Tab 逐段选择", "数字 1–7 照常选整句" };
+                case "pick":
+                    return new[] { "逐段选词" + position, "当前   " + state.Text,
+                        "已选   " + (state.Detail.Length == 0 ? "—" : state.Detail),
+                        "空格选中   退格返回   Esc 取消" };
+                case "sent":
+                    return new[] { "已上屏" + position, "当前   " + state.Text,
+                        "下一段   " + state.Detail, "回车发送   Esc 取消" };
+                case "ready":
+                    return new[] { "等待提取" + position, "下一段   " + state.Text,
+                        "剩余   " + (state.Total - state.Index + 1) + " 段", "打开聊天后按空格   Esc 取消" };
+                case "done":
+                    return new[] { "已上屏" + position, "最后一段   " + state.Text,
+                        "剩余   0 段", "按回车发送" };
+                default:
+                    throw new ArgumentException("未知的分段进度。");
+            }
         }
 
         internal static bool IsMatch(string processName)
@@ -248,38 +302,48 @@ namespace Matou
         void ShowDemo()
         {
             if (disposed) return;
-            target = IntPtr.Zero; preview = true;
-            watch.Restart();
+            HideAll();
+            preview = true;
+            menuAge.Restart();
             Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
             panel.Present(area, 1, Sample);
-            if (showDiagnostic)
-                diagnostic.PresentDiagnostic(area, new[] { "Enter   —    预览", "仅演示位置", "请进入游戏对局", "正式计数从按键开始" });
+            if (showProgress)
+                progress.PresentProgress(area, new[] { "预览 · 逐段选词   2 / 3", "当前   没闪",
+                    "已选   下鹿", "空格选中   退格返回   Esc 取消" });
         }
-        void HidePanel()
+        void HideMenu()
         {
-            if (preview) diagnostic.Dismiss();
-            watch.Reset(); preview = false;
-            target = IntPtr.Zero;
+            menuAge.Reset();
             if (panel.Displayed) panel.Dismiss();
+        }
+        void HideProgress()
+        {
+            progressAge.Reset();
+            if (progress.Displayed) progress.Dismiss();
+        }
+        void ResetTimerIfIdle()
+        {
+            if (panel.Displayed || progress.Displayed) return;
+            target = IntPtr.Zero;
             if (clock.Interval != 250) clock.Interval = 250;
+        }
+        void HideAll()
+        {
+            preview = false;
+            HideMenu();
+            HideProgress();
+            ResetTimerIfIdle();
         }
         void Tick(object sender, EventArgs args)
         {
             if (stop.WaitOne(0)) { ExitThread(); return; }
             if (demo.WaitOne(0)) { ShowDemo(); return; }
-            if (preview) { if (watch.ElapsedMilliseconds > 4000) HidePanel(); return; }
-            if (target != IntPtr.Zero && (GetForegroundWindow() != target || IsIconic(target) ||
-                watch.ElapsedMilliseconds > 30000)) HidePanel();
-            // The panel must also be visible when an opening Enter never reaches Rime.
-            if (!showDiagnostic) return;
-            Rectangle bounds;
-            if (!TryGameBounds(out bounds))
-            {
-                if (diagnostic.Displayed) diagnostic.Dismiss();
-                latestSample = null;
-                return;
-            }
-            diagnostic.PresentDiagnostic(bounds, Readout(latestSample));
+            if (preview) { if (menuAge.ElapsedMilliseconds > 4000) HideAll(); return; }
+            if (target == IntPtr.Zero) return;
+            if (GetForegroundWindow() != target || IsIconic(target)) { HideAll(); return; }
+            if (menuAge.ElapsedMilliseconds >= 30000) HideMenu();
+            if (progressAge.IsRunning && progressAge.ElapsedMilliseconds >= progressLifetime) HideProgress();
+            ResetTimerIfIdle();
         }
         protected override void Dispose(bool disposing)
         {
@@ -289,7 +353,7 @@ namespace Matou
                 clock.Stop(); clock.Dispose();
                 channel.Dispose();
                 tray.Visible = false;
-                tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); diagnostic.Dispose(); dispatcher.Dispose();
+                tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); progress.Dispose(); dispatcher.Dispose();
             }
             base.Dispose(disposing);
         }

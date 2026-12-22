@@ -117,15 +117,15 @@ namespace Matou
             PresentCore(gameBounds, selected, rows, false);
         }
 
-        internal void PresentDiagnostic(Rectangle gameBounds, string[] rows)
+        internal void PresentProgress(Rectangle gameBounds, string[] rows)
         {
             PresentCore(gameBounds, -2, rows, true);
         }
 
-        private void PresentCore(Rectangle gameBounds, int selected, string[] rows, bool diagnostic)
+        private void PresentCore(Rectangle gameBounds, int selected, string[] rows, bool progress)
         {
             if (Handle == IntPtr.Zero) return;
-            if (rows == null || rows.Length == 0 || (diagnostic && rows.Length != 4) ||
+            if (rows == null || rows.Length == 0 || (progress && rows.Length != 4) ||
                 gameBounds.Width < 200 || gameBounds.Height < 360)
             {
                 Dismiss();
@@ -136,8 +136,8 @@ namespace Matou
             if (Unchanged(gameBounds, selected, rows, h)) return;
             var snapshot = new string[Math.Min(rows.Length, 7)];
             Array.Copy(rows, snapshot, snapshot.Length);
-            var next = diagnostic ? RenderDiagnostic(gameBounds.Width, h, snapshot)
-                                  : Render(gameBounds.Width, h, selected, snapshot);
+            var next = progress ? RenderProgress(gameBounds.Width, h, snapshot)
+                                : Render(gameBounds.Width, h, selected, snapshot);
             Forget();
             frame = next;
             lastRows = snapshot;
@@ -149,11 +149,16 @@ namespace Matou
             // that shorter menus do not jump down as the syllables change.
             int x = gameBounds.Left + Math.Min(gameBounds.Width - frame.Width, gameBounds.Width / 38);
             int y = gameBounds.Top + Math.Max(0, gameBounds.Height * 63 / 100 - PanelHeight(h, 7));
-            if (diagnostic)
+            if (progress)
             {
                 // Leave room for all seven candidates even while the menu is closed.
                 int top = gameBounds.Top + Math.Max(6, gameBounds.Height / 40);
-                if (top + frame.Height > y) x = Math.Max(gameBounds.Left, gameBounds.Right - frame.Width - h / 2);
+                if (top + frame.Height + h / 2 > y)
+                {
+                    x = Math.Max(gameBounds.Left, gameBounds.Right - frame.Width - h / 2);
+                    if (x < gameBounds.Left + gameBounds.Width / 38 + Math.Max(180, gameBounds.Width * 2 / 5))
+                        top = gameBounds.Bottom - frame.Height - 6;
+                }
                 y = top;
             }
             var target = new Rectangle(x, y, frame.Width, frame.Height);
@@ -218,27 +223,33 @@ namespace Matou
             return Render(screenWidth, RowHeight(screenHeight, 96f), selected, rows);
         }
 
-        internal static Bitmap PreviewDiagnostic(int screenWidth, int screenHeight, string[] rows)
+        internal static Bitmap PreviewProgress(int screenWidth, int screenHeight, string[] rows)
         {
             if (rows == null || rows.Length != 4) return new Bitmap(1, 1);
-            return RenderDiagnostic(screenWidth, RowHeight(screenHeight, 96f), rows);
+            return RenderProgress(screenWidth, RowHeight(screenHeight, 96f), rows);
         }
 
-        private static Bitmap RenderDiagnostic(int screenWidth, int h, string[] rows)
+        private static Bitmap RenderProgress(int screenWidth, int h, string[] rows)
         {
-            // Stable dimensions keep the readout still as counters and labels change.
-            int width = Math.Min(screenWidth - 12, h * 9);
-            int pad = h / 2, header = h * 7 / 6, counter = h * 5 / 4, row = h * 5 / 6;
-            int height = header + counter + 3 * row + h / 3;
+            // A stable footprint keeps the two windows still as segments change.
+            int width = Math.Min(screenWidth - 12, h * 12);
+            int pad = h / 2, header = h * 5 / 4, row = h * 7 / 8;
+            int height = header + h / 3 + row * 2 + h * 7 / 6;
+            int footer = height - h * 7 / 6;
+            var amber = Color.FromArgb(255, 180, 101);
+            var soft = Color.FromArgb(183, 187, 203);
             var image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(image))
             using (var body = Round(new RectangleF(.55f, .55f, width - 1.1f, height - 1.1f), Radius(h)))
             using (var background = new SolidBrush(Color.FromArgb(23, 24, 31)))
             using (var border = new Pen(Color.FromArgb(83, 80, 84)))
             using (var line = new Pen(Color.FromArgb(53, 55, 67)))
+            using (var fill = new SolidBrush(amber))
+            using (var track = new SolidBrush(line.Color))
             using (var title = new Font("Microsoft YaHei UI", (float)Math.Round(h * .46), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var big = new Font("Microsoft YaHei UI", (float)Math.Round(h * .67), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var main = new Font("Microsoft YaHei UI", (float)Math.Round(h * .60), FontStyle.Bold, GraphicsUnit.Pixel))
             using (var normal = new Font("Microsoft YaHei UI", (float)Math.Round(h * .50), FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var hint = new Font("Microsoft YaHei UI", (float)Math.Round(h * .46), FontStyle.Regular, GraphicsUnit.Pixel))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.FillPath(background, body);
@@ -250,16 +261,30 @@ namespace Matou
                     g.DrawImage(Horse.Value, new Rectangle(pad, (header - icon) / 2, icon, icon));
                 }
                 int left = Horse.Value == null ? pad : pad + h;
-                TextRenderer.DrawText(g, "马头输入法 · 0.3.1 诊断", title,
-                    new Rectangle(left, 0, width - left - pad, header), Color.FromArgb(224, 227, 239), Format);
-                g.DrawLine(line, pad, header, width - pad, header);
-                TextRenderer.DrawText(g, rows[0], big, new Rectangle(pad, header, width - pad * 2, counter),
-                    Color.FromArgb(255, 184, 108), Format);
-                for (int i = 1; i < rows.Length; ++i)
+                int split = width / 2;
+                TextRenderer.DrawText(g, "马头输入法 · 0.4", title,
+                    new Rectangle(left, 0, split - left, header), soft, Format);
+                TextRenderer.DrawText(g, rows[0], title,
+                    new Rectangle(split, 0, width - split - pad, header), amber, Format | TextFormatFlags.Right);
+                int length = width - 2 * pad;
+                int thickness = Math.Max(2, h / 12);
+                g.FillRectangle(track, pad, header, length, thickness);
+                // Status labels without a fraction simply use the divider.
+                string[] words = (rows[0] ?? "").Split(new[] { ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                int at, total;
+                if (words.Length >= 2 && rows[0].Contains("/") &&
+                    int.TryParse(words[words.Length - 2], out at) && int.TryParse(words[words.Length - 1], out total) &&
+                    at > 0 && at <= total)
+                    g.FillRectangle(fill, pad, header, (int)Math.Round(length * ((double)at / total)), thickness);
+                for (int i = 1; i <= 2; ++i)
                 {
-                    var rect = new Rectangle(pad, header + counter + (i - 1) * row, width - pad * 2, row);
-                    TextRenderer.DrawText(g, rows[i], normal, rect, Color.FromArgb(213, 216, 230), Format);
+                    var rect = new Rectangle(pad, header + h / 6 + (i - 1) * row, length, row);
+                    TextRenderer.DrawText(g, rows[i], i == 1 ? main : normal, rect,
+                        i == 1 ? Color.FromArgb(255, 241, 222) : Color.FromArgb(213, 216, 230), Format);
                 }
+                g.DrawLine(line, pad, footer, width - pad, footer);
+                TextRenderer.DrawText(g, rows[3], hint,
+                    new Rectangle(pad, footer, length, height - footer), soft, Format);
             }
             return image;
         }

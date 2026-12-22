@@ -57,6 +57,17 @@ foreach ($key in $rules.Keys) {
     $lines.Add('    [' + (ConvertTo-MafuLuaLiteral $key) + '] = {rank=' + $rule.priority + $variants + '},')
 }
 $lines.Add('  },')
+# Reuse short game terms for word boundaries, without treating a whole
+# sentence from the phrase table as a single, indivisible choice.
+$lines.Add('  terms = {')
+$shortTerms = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($entry in Get-Content -Encoding UTF8 -LiteralPath (Join-Path $tables 'phrases\mafu_phrase.txt')) {
+    $term = $entry.Split([char]9)[0]
+    if ($term.Length -in (2,3) -and $shortTerms.Add($term)) {
+        $lines.Add('    [' + (ConvertTo-MafuLuaLiteral $term) + '] = true,')
+    }
+}
+$lines.Add('  },')
 $lines.Add('  pinyin = {')
 foreach ($pair in Get-Content -Encoding UTF8 -LiteralPath (Join-Path $tables 'pinyin\拼音对照表.tsv')) {
     if ($pair -cnotmatch '^([a-z]+)\t([^\s]+)$') { throw "Bad spelling entry $pair" }
@@ -98,12 +109,16 @@ $engine = foreach ($part in 'match','combine','spelling','mafu_engine') {
     "-- rules/$part.lua"
     [IO.File]::ReadAllText($path).TrimEnd()
 }
+# Keep the existing five-file installation layout for upgrades and uninstall.
+# Both parts share one Lua chunk so the filter can call the local segment helpers.
+$segments = [IO.File]::ReadAllText((Join-Path $source 'rules\segments.lua')).TrimEnd()
+$filter = [IO.File]::ReadAllText((Join-Path $source 'mafu_filter.lua'))
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 $dir = Join-Path $Destination 'lua'
 [void][IO.Directory]::CreateDirectory($dir)
 $utf8 = [Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllLines((Join-Path $dir 'mafu_data.lua'), $lines, $utf8)
 [IO.File]::WriteAllText((Join-Path $dir 'mafu_engine.lua'), ($engine -join "`n") + "`n", $utf8)
-Copy-Item -LiteralPath (Join-Path $source 'mafu_filter.lua') -Destination $dir -Force
+[IO.File]::WriteAllText((Join-Path $dir 'mafu_filter.lua'), $segments + "`n" + $filter, $utf8)
 Copy-Item -LiteralPath (Join-Path $source 'mafu.schema.yaml'),(Join-Path $tables 'phrases\mafu_phrase.txt') -Destination $Destination -Force
 Write-Output "Exported $($rules.Count) words (including protected terms) to $Destination."

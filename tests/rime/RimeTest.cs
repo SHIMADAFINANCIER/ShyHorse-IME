@@ -47,6 +47,7 @@ internal static class RimeTest
     [DllImport(Dll)] private static extern int RimeGetCurrentSchema(IntPtr id, byte[] schema, UIntPtr size);
     [DllImport(Dll)] private static extern int RimeProcessKey(IntPtr id, int key, int mask);
     [DllImport(Dll)] private static extern void RimeSetOption(IntPtr id, string option, int enabled);
+    [DllImport(Dll)] private static extern void RimeSetProperty(IntPtr id, string key, string value);
     [DllImport(Dll)] private static extern int RimeGetContext(IntPtr id, ref Context context);
     [DllImport(Dll)] private static extern int RimeFreeContext(ref Context context);
     [DllImport(Dll)] private static extern int RimeGetCommit(IntPtr id, ref Commit commit);
@@ -170,6 +171,72 @@ internal static class RimeTest
         finally { RimeSetOption(id, "ascii_mode", 0); }
         Console.WriteLine("PASS A-Z, 0-9, mixed text, editing, Caps Lock, keypad, shortcuts and ASCII mode");
     }
+    private const int Return = 0xff0d, Escape = 0xff1b;
+    private static void SegmentKey(IntPtr id, int key, string expected = "")
+    {
+        bool handled = RimeProcessKey(id, key, 0) != 0;
+        string text = TakeCommit(id);
+        Require(handled == (key != Return) && text == expected,
+                "Segment key " + key + ": handled=" + handled + ", expected '" + expected + "', got '" + text + "'.");
+    }
+    private static void PrepareSegments(IntPtr id)
+    {
+        foreach (char c in "biesongcaolichayan") SegmentKey(id, c);
+        SegmentKey(id, '8');
+        var menu = MenuTexts(id, false);
+        Require(menu.Length >= 2 && menu[0] == "别送" && menu[1] == "别宋", "Wrong first segment.");
+        SegmentKey(id, '2');
+        menu = MenuTexts(id, false);
+        Require(menu.Length >= 1 && menu[0] == "草里", "Wrong second segment.");
+        SegmentKey(id, ' ');
+        menu = MenuTexts(id, false);
+        Require(menu.Length >= 2 && menu[0] == "插眼" && menu[1] == "叉眼", "Wrong third segment.");
+        SegmentKey(id, '2', "别宋");
+        Require(MenuTexts(id, false).Length == 0, "Segment menu not closed.");
+        SegmentKey(id, ' ');  // No advance until Return, even on repeated Space.
+        SegmentKey(id, Return);
+    }
+    private static void CheckIdleSpace(IntPtr id)
+    {
+        bool handled = RimeProcessKey(id, ' ', 0) != 0;
+        Require(TakeCommit(id) == (handled ? " " : "") && MenuTexts(id, false).Length == 0,
+                "Unexpected pending segment or swallowed Space.");
+    }
+    private static void CheckSegments(IntPtr id)
+    {
+        RimeSetProperty(id, "client_app", "notepad.exe");
+        PrepareSegments(id);
+        var other = RimeCreateSession();
+        try
+        {
+            Require(other != IntPtr.Zero && RimeSelectSchema(other, "mafu") != 0, "Second session unavailable.");
+            RimeSetProperty(other, "client_app", "notepad.exe");
+            CheckIdleSpace(other);
+            PrepareSegments(other);
+            SegmentKey(other, Escape);
+            CheckIdleSpace(other);
+        }
+        finally { if (other != IntPtr.Zero) RimeDestroySession(other); }
+
+        // Reopening chat may deliver no key to Rime. The next event is Space.
+        SegmentKey(id, ' ', "草里");
+        SegmentKey(id, ' ');
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "叉眼");
+        SegmentKey(id, Return);
+        CheckIdleSpace(id);
+
+        PrepareSegments(id);
+        Check(id, "xialumeishan", 2, true);
+        CheckIdleSpace(id);
+        PrepareSegments(id);
+        RimeSetProperty(id, "client_app", "other.exe");
+        CheckIdleSpace(id);
+        RimeSetProperty(id, "client_app", "notepad.exe");
+        CheckIdleSpace(id);
+        RimeSetProperty(id, "client_app", "");
+        Console.WriteLine("PASS manual segments without a pipe, repeated Space, cancellation, client and session isolation");
+    }
     private static void Check(IntPtr id, string pinyin, int index, bool mafu)
     {
         Console.WriteLine("Keys: " + pinyin);
@@ -216,7 +283,11 @@ internal static class RimeTest
             string current = Encoding.UTF8.GetString(schema).TrimEnd('\0');
             Require(current == args[2], "Wrong schema: " + current);
             Console.WriteLine("Schema: " + current);
-            if (current == "mafu") CheckLiterals(id);
+            if (current == "mafu")
+            {
+                CheckLiterals(id);
+                CheckSegments(id);
+            }
             for (int i = 4; i < args.Length; i++) Check(id, args[i], int.Parse(args[3]), current == "mafu");
             return 0;
         }

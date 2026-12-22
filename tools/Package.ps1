@@ -10,20 +10,20 @@ try {
 
     # Use explicit paths so local data, downloaded installers and test output cannot enter the ZIP.
     $runtime = @(
-        'LICENSE','README.md','assets/候选窗预览.png','安装马头输入法.cmd','Install-Mafu.ps1','Uninstall.exe',
+        'LICENSE','README.md','分段输入说明.txt','assets/候选窗预览.png','安装马头输入法.cmd','Install-Mafu.ps1','Uninstall.exe',
         'installer/Common.ps1','installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'installer/Mafu.ico','installer/MafuControl.exe','installer/MafuControl32.exe','installer/MatouCandidates.exe',
         'rime/mafu.schema.yaml','rime/mafu_phrase.txt','rime/lua/mafu_filter.lua','rime/lua/mafu_engine.lua','rime/lua/mafu_data.lua'
     )
     $source = @(
-        'LICENSE','README.md','.gitattributes','.gitignore',
+        'LICENSE','README.md','分段输入说明.txt','.gitattributes','.gitignore',
         'assets/App.manifest','assets/Horse.xaml','assets/候选窗预览.png',
         'installer/安装马头输入法.cmd','installer/Install-Mafu.ps1','installer/Common.ps1',
         'installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'lexicon/variants/中文替写词表.json','lexicon/variants/补充替写词表.tsv','lexicon/variants/保护词.txt',
         'lexicon/pinyin/拼音对照表.tsv','lexicon/pinyin/首字母.tsv','lexicon/phrases/mafu_phrase.txt',
         'src/rime/mafu.schema.yaml','src/rime/mafu_filter.lua','src/rime/rules/mafu_engine.lua',
-        'src/rime/rules/match.lua','src/rime/rules/combine.lua','src/rime/rules/spelling.lua',
+        'src/rime/rules/match.lua','src/rime/rules/combine.lua','src/rime/rules/spelling.lua','src/rime/rules/segments.lua',
         'src/candidates/CandidatePipe.cs','src/candidates/GameCandidates.cs','src/candidates/GameCandidateWindow.cs',
         'src/setup/LanguageProfile.cs','src/setup/RimeFiles.cs','src/setup/Confirm.cs','src/setup/Control.cs','src/setup/Uninstall.cs',
         'tests/rime/RimeTest.cs','tests/rime/RunRimeTest.ps1','tests/rime/RimeEngine.lua',

@@ -7,16 +7,16 @@ __patch:
   # Keep Luna's selector for ordinary pinyin. Only a leading digit starts a number.
   - "recognizer/patterns/mafu_number": "^[0-9][-+.=0-9A-Za-z]*$"
   - "engine/processors/@after 0": "lua_processor@*mafu_filter*literal_key"
-  # Observe once, before ascii_composer and the rest of the ordinary key path.
-  - "engine/processors/@before 0": "lua_processor@*mafu_filter*diagnostics"
+  # Explicit segmented selection takes priority only during a manual task.
+  - "engine/processors/@before 0": "lua_processor@*mafu_filter*segments"
   - "engine/translators/@next": "lua_translator@*mafu_filter*literal"
   - mafu.custom:/patch?
 
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.3.1"
-  description: "对局诊断版。显示 Rime 收到的回车次数、按键类别、组合状态和会话标记。"
+  version: "0.4"
+  description: "全拼后按 8 或 Tab 逐段选词，每次手动回车后用空格提取下一段。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
 ascii_composer:

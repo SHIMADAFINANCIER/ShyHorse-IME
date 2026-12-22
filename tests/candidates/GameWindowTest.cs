@@ -40,6 +40,26 @@ internal static class GameWindowTest
             Application.SetCompatibleTextRenderingDefault(false);
             Require(PanelContext.IsMatch("League of Legends"), "game process");
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
+            var stages = new[] {
+                new[] { "可分 3 段", "下路 ｜ 没闪 ｜ 了", "按 8 或 Tab 逐段选择", "数字 1–7 照常选整句" },
+                new[] { "逐段选词   2 / 3", "当前    没闪", "已选    下鹿", "数字选词   空格原文   Esc 取消" },
+                new[] { "已上屏   1 / 3", "当前    下鹿", "下一段   没闪", "回车发送   Esc 取消" },
+                new[] { "等待提取   2 / 3", "下一段   没闪", "剩余   2 段", "打开聊天后按空格   Esc 取消" },
+                new[] { "已完成   3 / 3", "当前    了", "剩余   0 段", "回车发送" },
+                new[] { "已超时", "分段任务已清空", "", "重新输入拼音" }
+            };
+            foreach (var screen in new[] { new Size(1280, 720), new Size(1920, 1080) })
+            {
+                Size firstSize = Size.Empty;
+                foreach (var stage in stages)
+                using (var image = GameCandidateWindow.PreviewProgress(screen.Width, screen.Height, stage))
+                {
+                    if (firstSize.IsEmpty) firstSize = image.Size;
+                    Require(image.Size == firstSize && image.Width >= 240 && image.Height >= 96 &&
+                            image.Height < screen.Height / 4, "unexpected progress panel size");
+                }
+            }
+            Console.WriteLine("PASS stable progress layout across six states at 720p and 1080p");
             using (var panel = new GameCandidateWindow())
             {
                 Console.WriteLine("Created display surface.");
@@ -63,32 +83,27 @@ internal static class GameWindowTest
                 Require(panel.PaintCount > 0 && panel.PaintCount < 80, "unexpected redraw count: " + panel.PaintCount);
                 Console.WriteLine("Paint count: " + panel.PaintCount);
                 Console.WriteLine("PASS topmost, no mouse hit and no focus change");
-                using (var diag = new GameCandidateWindow())
+                using (var progress = new GameCandidateWindow())
                 {
-                    var rows = new[] { "Enter   —", "等待 Rime 按键", "会话   —   ·   组合未知", "测试缓存   未建立" };
-                    diag.PresentDiagnostic(area, rows);
+                    progress.PresentProgress(area, stages[0]);
                     RefreshWindow();
-                    var box = Bounds(diag.Handle);
-                    Require(diag.Displayed && IsWindowVisible(diag.Handle) && area.Contains(box), "diagnostic placement");
-                    Require(!box.IntersectsWith(bounds), "diagnostics obscure candidates");
-                    Require((GetStyle(diag.Handle, -20) & flags) == flags, "diagnostic window styles");
-                    Require(WindowFromPoint(new Point(box.Left+30,box.Top+20)) != diag.Handle, "diagnostic mouse hit");
-                    int previous = diag.PaintCount;
-                    diag.PresentDiagnostic(area, (string[])rows.Clone());
+                    var box = Bounds(progress.Handle);
+                    Require(progress.Displayed && IsWindowVisible(progress.Handle) && area.Contains(box), "progress placement");
+                    Require(!box.IntersectsWith(bounds), "progress panel obscures candidates");
+                    Require((GetStyle(progress.Handle, -20) & flags) == flags, "progress window styles");
+                    Require(WindowFromPoint(new Point(box.Left+30,box.Top+20)) != progress.Handle, "progress mouse hit");
+                    int previous = progress.PaintCount;
+                    progress.PresentProgress(area, (string[])stages[0].Clone());
                     RefreshWindow();
-                    Require(previous > 0 && diag.PaintCount == previous, "unchanged diagnostics repainted");
-                    rows[0] = "Enter   12 次";
-                    rows[1] = "最近按键   小键盘回车";
-                    rows[2] = "会话   123456   ·   组合中";
-                    rows[3] = "测试缓存   ABC   ·   已保留";
-                    diag.PresentDiagnostic(area, rows);
+                    Require(previous > 0 && progress.PaintCount == previous, "unchanged progress repainted");
+                    progress.PresentProgress(area, stages[1]);
                     RefreshWindow();
-                    Require(diag.PaintCount > previous && Bounds(diag.Handle) == box, "diagnostic refresh or layout");
-                    diag.Dismiss();
+                    Require(progress.PaintCount > previous && Bounds(progress.Handle) == box, "progress refresh or layout");
+                    progress.PresentProgress(area, new string[0]);
                     RefreshWindow();
-                    Require(!diag.Displayed && !IsWindowVisible(diag.Handle) && panel.Displayed, "independent hide");
-                    Require(!diag.EverActivated && first == GetForegroundWindow(), "diagnostic stole focus");
-                    Console.WriteLine("PASS independent diagnostic display, caching, refresh, hide and focus retention");
+                    Require(!progress.Displayed && !IsWindowVisible(progress.Handle) && panel.Displayed, "independent hide");
+                    Require(!progress.EverActivated && first == GetForegroundWindow(), "progress panel stole focus");
+                    Console.WriteLine("PASS independent progress display, caching, refresh, hide and focus retention");
                 }
                 panel.Present(area,0,new[]{"一起打龙", "1起打龙", "一起打🐉"});
                 RefreshWindow();

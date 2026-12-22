@@ -1,6 +1,6 @@
 -- Runs inside Rime's ordinary translation pipeline, before any text is committed.
 -- Never expand a partial match as though it represented the whole pinyin input.
-local generate = require('mafu_engine')
+-- Segment helpers (including generate) are prepended by tools/ExportRime.ps1.
 
 -- Limit verbatim candidates to these two recognizer tags. A global
 -- echo_translator would also change the order of ordinary pinyin results.
@@ -10,7 +10,6 @@ local function literal(input, seg)
   end
 end
 
-local accepted, noop = 1, 2
 local shift, caps, num = 0x01, 0x02, 0x10
 local editing = { [0x20]=true, [0xff08]=true, [0xff0d]=true, [0xff1b]=true }
 local redispatching = false
@@ -57,6 +56,7 @@ end
 local function filter(input, env)
   local first, added = true, {}
   local context = env.engine.context
+  if part_menu(context) then return end
   local raw = context.input
   for cand in input:iter() do
     local text = cand.text
@@ -83,18 +83,18 @@ local function filter(input, env)
   end
 end
 
--- The normal menu and the diagnostic snapshot share a per-installation pipe.
--- No raw keys or chat text are included in diagnostic packets.
+-- The progress panel uses the same private channel as the normal game menu.
 local channel = '__MATOU_PIPE_KEY__'
 local pipe = [[\\.\pipe\Matou.Candidates.]] .. channel
-local function in_game(ctx)
+local function client(ctx)
   local app = (ctx:get_property('client_app') or ''):lower():match('[^/\\]+$')
-  return app == 'league of legends.exe'
+  return app
 end
 
 local function disconnect(env)
   local f = env.game_writer
   env.game_writer = nil
+  env.progress = nil
   env.menu_visible = false
   if f then
     pcall(function() f:write('C\n') end)
@@ -120,17 +120,34 @@ local function hide_menu(env)
   env.menu_visible = false
 end
 
-local function snapshot(env, ctx)
-  env.composing = ctx:is_composing()
-  return packet(env, table.concat({'D', env.session, env.enters, env.last_key,
-    env.composing and '1' or '0', env.retained and '1' or '0'}, '\t'))
+local function report(env, phase, index, total, text, detail)
+  if not env.panel then return end
+  if not phase then
+    if env.progress then packet(env, 'X') end
+    env.progress = nil
+    return
+  end
+  if client(env.engine.context) ~= 'league of legends.exe' then return end
+  local line = table.concat({'P', phase, index, total, text, detail or ''}, '\t')
+  if packet(env, line) then env.progress = phase end
 end
 
 local function update(env, ctx)
-  if not in_game(ctx) then disconnect(env); return end
-  -- A key reaches the processor before the editor updates the composition.
-  -- Send a state correction without incrementing any key counters.
-  if env.last_key and env.composing ~= ctx:is_composing() then snapshot(env, ctx) end
+  -- If Rime cancelled composition externally, forget any partial selections.
+  local f = env.flow
+  if f and f.phase == 'pick' and (ctx.input ~= f.raw or ctx.composition:empty()) then
+    stop_flow(env, ctx)
+  end
+  if not env.panel then return end
+  if client(ctx) ~= 'league of legends.exe' then disconnect(env); return end
+  if not env.flow then
+    local parts = plan(ctx)
+    if parts then
+      report(env, 'preview', 1, #parts, table.concat(parts, ' ｜ '))
+    elseif env.progress then
+      report(env)
+    end
+  end
   if ctx.composition:empty() then hide_menu(env); return end
   local seg = ctx.composition:back()
   if not seg then hide_menu(env); return end
@@ -149,41 +166,27 @@ local function update(env, ctx)
   env.menu_visible = packet(env, table.concat(cells, '\t'))
 end
 
--- An opaque label for this processor lifetime, not the game's chat window ID.
-local serial = (os.time() + math.floor(os.clock() * 1000)) % 900000
-local names = { [0xff0d]='enter', [0xff8d]='keypad', [0xff1b]='escape',
-                [0xff08]='backspace', [0x20]='space' }
-
-local function observe(key, env)
+local function segments(key, env)
+  if redispatching or key:release() then return noop end
   local ctx = env.engine.context
-  if not in_game(ctx) then disconnect(env); return end
-  local code = key.keycode
-  local name = names[code]
-  if not name then
-    if (code >= 65 and code <= 90) or (code >= 97 and code <= 122) then name = 'letter'
-    elseif (code >= 48 and code <= 57) or (code >= 0xffb0 and code <= 0xffb9) then name = 'digit'
-    else name = 'other' end
-  end
-  if name == 'enter' or name == 'keypad' then env.enters = env.enters + 1 end
-  env.last_key = name
-  env.retained = env.marker == 'ABC'
-  if not env.retained then env.marker = 'ABC' end
-  snapshot(env, ctx)
-end
-
-local function diagnostics(key, env)
-  if env.session and not redispatching and not key:release() then
-    if not pcall(observe, key, env) then disconnect(env) end
+  local ok, result = pcall(process_segments, key, env, client(ctx))
+  if ok then return result end
+  -- An unavailable optional panel must never trap users in selection mode.
+  local picking = env.flow and env.flow.phase == 'pick'
+  env.flow = nil
+  disconnect(env)
+  if picking then
+    ctx:set_property('mafu_part', '')
+    ctx:clear()
+    return accepted
   end
   return noop
 end
 
 local function init(env)
-  if #channel ~= 32 or not channel:match('^[0-9a-f]+$') then return end
-  serial = (serial + 1) % 900000
-  env.session = 100000 + serial
-  env.enters = 0
+  env.panel = #channel == 32 and channel:match('^[0-9a-f]+$') ~= nil
   env.page_size = math.min(7, math.max(1, env.engine.schema.config:get_int('menu/page_size') or 7))
+  env.report = function(...) if not pcall(report, env, ...) then disconnect(env) end end
   env.menu_subscription = env.engine.context.update_notifier:connect(function(ctx)
     if not pcall(update, env, ctx) then disconnect(env) end
   end)
@@ -191,8 +194,9 @@ end
 
 local function fini(env)
   if env.menu_subscription then env.menu_subscription:disconnect() end
+  env.flow, env.report = nil, nil
   disconnect(env)
 end
 
 return {func=filter, literal=literal, literal_key=literal_key,
-        diagnostics={init=init, func=diagnostics, fini=fini}}
+        segments={init=init, func=segments, fini=fini}}

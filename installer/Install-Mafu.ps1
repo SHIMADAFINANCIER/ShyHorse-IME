@@ -218,7 +218,9 @@ $list = Join-Path $userDir 'build\default.yaml'
 $deployedVersion = '^  version: ["'']?' + [regex]::Escape($mafuVersion) + '["'']?\s*$'
 if (!(Test-Path -LiteralPath $profile) -or !(Test-Path -LiteralPath $list) -or
      !(Select-String -LiteralPath $profile -Pattern $deployedVersion -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*diagnostics' -Encoding UTF8 -Quiet) -or
+     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*segments' -Encoding UTF8 -Quiet) -or
+     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*literal_key' -Encoding UTF8 -Quiet) -or
+     !(Select-String -LiteralPath $profile -Pattern 'lua_translator@\*mafu_filter\*literal' -Encoding UTF8 -Quiet) -or
      !(Select-String -LiteralPath $profile -Pattern 'lua_filter@\*mafu_filter' -Encoding UTF8 -Quiet) -or
      !(Select-String -LiteralPath $list -Pattern 'schema:\s*"?mafu\b' -Encoding UTF8 -Quiet)) {
     throw "未确认部署完成。请检查 $userDir 中的 default.custom.yaml 以及小狼毫部署结果。"
@@ -241,5 +243,5 @@ if (!(Test-MafuAdministrator)) {
 } else {
     Write-Output '安装程序当前有管理员权限。请在开始菜单打开「马头输入法游戏候选窗」，让它以普通权限运行。'
 }
-Write-Output ("马头输入法 {0} 诊断版已部署。按 Win + 空格选择「马头输入法」。" -f $mafuVersion)
-Write-Output '进入窗口化或无边框对局，查看诊断面板。按 Enter 开关聊天框并比较计数。'
+Write-Output ("马头输入法 {0} 已部署。按 Win + 空格选择「马头输入法」。" -f $mafuVersion)
+Write-Output '在对局聊天框输入 xialumeishan，按 8 或 Tab 逐段选词。操作详见「分段输入说明.txt」。'
