@@ -1,0 +1,56 @@
+# 本地开发环境
+.idea/
+*.iml
+/out/
+.vs/
+.vscode/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# 编译输出、测试工作区和本地小狼毫副本
+/.build/
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.pdb
+
+# 安装程序由 tools/Build-Installer.ps1 生成，图标源文件为 src/Horse.xaml
+/Uninstall.exe
+/installer/*.exe
+/installer/Mafu.ico
+/马服输入法.exe
+
+# 本地发布包
+/马头输入法-*.zip
+/马服拼音-*.zip
+/ShyHorse-IME*.zip
+
+# Rime 部署缓存、个人词库和本机安装记录
+/rime/build/
+/rime/sync/
+/rime/*.userdb
+/rime/*.userdb.*
+/rime/installation.yaml
+/rime/user.yaml
+/rime/mafu-installed.json
+/rime/default.custom.yaml.before-mafu-*
+
+# 本地环境变量和签名密钥
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+
+# 系统缓存、日志和临时文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+*.tmp
+*.bak
+*~
