@@ -37,6 +37,8 @@ TestResults/
 **/rime/installation.yaml
 **/rime/user.yaml
 mafu-installed.json
+matou-profile.json
+matou-user.tsv
 default.custom.yaml.before-mafu-*
 
 # 本地环境变量和签名密钥

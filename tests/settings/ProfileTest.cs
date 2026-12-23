@@ -1,0 +1,227 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
+using Fields = System.Collections.Generic.Dictionary<string, object>;
+
+namespace Matou
+{
+    // Real embedded data, isolated storage. No registry changes, live Rime or game process.
+    internal static class ProfileTest
+    {
+        static void Check(bool ok, string label)
+        {
+            if (!ok) throw new Exception(label);
+            Console.WriteLine("PASS " + label);
+        }
+
+        static void Reject(Action operation, string label)
+        {
+            try { operation(); }
+            catch (InvalidDataException) { Check(true, label); return; }
+            catch (IOException) { Check(true, label); return; }
+            throw new Exception("Unexpected success: " + label);
+        }
+
+        static string Fixture()
+        {
+            return new JavaScriptSerializer().Serialize(new {
+                version=1, groups=new[] { new { id=1, name="我的词库" } },
+                records=new object[] {
+                    new {
+                        word="ABCD", group=1, py="", @protected=false,
+                        items=new object[] {
+                            new { text="XYZM", cuts=new[] {2,3}, enabled=true,
+                                grid=new[] { new object[] {"AB", "", 0, null}, new object[] {"D","M",3,3}, new object[] {null,"Z",null,2} } },
+                            new { text="④口□", cuts=new[] {1}, enabled=false, grid=(object)null }
+                        }
+                    },
+                    new { word="D", group=1, py="", @protected=false, items=new[] {
+                        new { text="M", cuts=new int[0], enabled=true, grid=(object)null } } },
+                    new { word="操作", group=1, py="caozuo", @protected=true, items=new[] {
+                        new { text="曹作", cuts=new int[0], enabled=false, grid=(object)null } } }
+                },
+                keys=new[] {"Enter","Space","Ctrl+Shift+J","Backspace","Escape","F5"},
+                general=new[] {true,false,false,true}, anchor=new { x=6.25, y=100 }
+            });
+        }
+
+        static void Run(string folder)
+        {
+            var store = new ProfileStore(folder);
+            string json = Path.Combine(folder,"matou-profile.json"), backup = json + ".bak",
+                runtime = Path.Combine(folder,"matou-user.tsv");
+            var ranges = new JavaScriptSerializer().Deserialize<int[][]>(store.Glyphs());
+            Check(ranges.Sum(pair => 1 + pair[1] - pair[0]) == 21993, "CN HUD cmap coverage");
+            store.Initialize(true);
+            var text = File.ReadAllText(runtime);
+            var lines = text.Split('\n');
+            Check(lines.Count(x => x.StartsWith("T\t")) == 1 && !lines.Any(x => x.StartsWith("P\t")) &&
+                lines.Count(x => x.StartsWith("W\t")) == 1 && lines.Contains("T\t你家里人身体健康\tnijialirenshentijiankang") &&
+                lines.Contains("W\t你家里人身体健康\t你加里仁身体健康"), "one recommended phrase, no segmentation");
+            Check(lines.Contains("N\t2") && store.Load().Contains("\"normalCount\":2"), "normal candidates default to two");
+
+            string fixture = Fixture();
+            foreach (int count in Enumerable.Range(1,6))
+            {
+                store.Save(fixture.Insert(1, "\"normalCount\":" + count + ","));
+                Check(File.ReadAllText(runtime).Contains("\nN\t" + count + "\n"), "normal candidate count: " + count);
+            }
+            foreach (string invalid in new[] { "0", "7", "3.5", "\"3\"", "null", "true" })
+                Reject(() => store.Save(fixture.Insert(1, "\"normalCount\":" + invalid + ",")), "invalid normal count: " + invalid);
+            store.Save(fixture);
+            store.Initialize(true);
+            store.Initialize(false);
+            text = File.ReadAllText(runtime);
+            Check(store.Load() == fixture && !text.Contains("你家里人身体健康") && text.StartsWith("MATOU1\nN\t2\n") &&
+                File.ReadAllBytes(runtime)[0] == 'M' && !text.Contains("\r"), "upgrade retains edits/deletions, no BOM/CR");
+            Check(text.Contains("T\tABCD\tabcd\nW\tABCD\tXYZM\tXY\tZ\tM\nW\tABCD\t④口□\n") &&
+                text.Contains("T\tD\td\nW\tD\tM\n") && text.Contains("T\t操作\tcaozuo\nP\t操作\n") && !text.Contains("曹作"),
+                "uppercase matching, split toggle, partial pairs and protected word");
+            Check(text.Contains("K\tsplit\tCtrl+Shift+J\n") && text.Contains("K\tnext\tF5\n"), "custom shortcuts");
+
+            foreach (string bad in new[] { "⚡", "🐉", "④\uFE0F", "A\\tB", "X\\nY" })
+                Reject(() => store.Save(fixture.Replace("④口□",bad)), "unsupported or multiline text: " + bad);
+            foreach (string key in new[] { "F4","Alt+F4","Shift+J","Enter","Ctrl+Shift+J","F15" })
+                Reject(() => store.Save(fixture.Replace("F5",key)), "invalid or conflicting key: " + key);
+            Reject(() => store.Save(fixture.Replace("[2,3]","[2,2]")), "repeated boundary");
+            Reject(() => store.Save(fixture.Replace("我的词库","测试⚡")), "unsupported library name");
+            Reject(() => store.Save(fixture.Replace("XYZM","XY M").Replace("\"Z\",null,2","\" \",null,2")), "blank segment");
+            Reject(() => store.Save(fixture.Replace("caozuo","cao-zuo")), "invalid pinyin");
+            Reject(() => store.Save(fixture.Replace("6.25","-1")), "invalid position");
+            Reject(() => store.Save(fixture.Replace("\"D\",\"M\",3","\"D\",\"M\",0")), "invalid pairing");
+            Check(File.ReadAllText(json) == fixture && File.ReadAllText(runtime) == text, "failed validation never replaces files");
+
+            string next = fixture.Replace("F5","Space");
+            using (File.Open(runtime, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Reject(() => store.Save(next), "locked snapshot blocks save");
+            Check(store.Load() == fixture && File.ReadAllText(runtime) == text, "failed snapshot swap rolls back JSON");
+            store.Save(next);
+            Check(File.ReadAllText(backup) == fixture && store.Load() == next, "rotate previous profile; next may share commit");
+            File.Delete(runtime);
+            Check(store.Load() == next && File.ReadAllText(runtime).Contains("K\tnext\tSpace\n"), "missing runtime snapshot repaired");
+            File.WriteAllText(json, "{");
+            Check(store.Load() == fixture && File.ReadAllText(json) == fixture && File.ReadAllText(runtime) == text,
+                "backup recovery rebuilds runtime");
+            File.WriteAllText(json, fixture.Replace("\"version\":1","\"version\":2"));
+            try { store.Initialize(true); throw new Exception("downgrade must fail"); }
+            catch (NotSupportedException) { Check(File.ReadAllText(json).Contains("\"version\":2"), "future schema preserved"); }
+            File.WriteAllText(json, "{\"unrelated\":true}");
+            try { store.Load(); throw new Exception("unrelated file must not be overwritten"); }
+            catch (NotSupportedException) { Check(File.ReadAllText(json).Contains("unrelated"), "foreign JSON preserved"); }
+            File.WriteAllText(json, fixture);
+            File.WriteAllText(runtime, "foreign");
+            Reject(() => store.Remove(), "refuse unrelated files");
+            Check(File.Exists(backup) && File.Exists(json), "validate all files before removal");
+            File.WriteAllText(runtime, text);
+            var other = Path.Combine(folder, "other.txt");
+            File.WriteAllText(other,"keep");
+            store.Remove();
+            Check(Directory.GetFiles(folder).Single() == other, "explicit removal only touches owned data");
+            store.Initialize(false);
+            store.Initialize(true);
+            Check(!File.ReadAllText(runtime).Contains("W\t") && !store.Load().Contains("推荐词库"), "optional recommendation remains off");
+        }
+
+        // An optional argument supplies the actual pre-upgrade export. Never
+        // package the old dictionary with the settings program or tests.
+        static void Migration(string folder, string legacyExport)
+        {
+            var serializer = new JavaScriptSerializer();
+            var store = new ProfileStore(folder);
+            var root = (Fields)serializer.DeserializeObject(ProfileCodec.Initial(true));
+            string json = Path.Combine(folder, "matou-profile.json");
+            var original = ((object[])root["records"])[0];
+            root.Remove("normalCount");
+            root["records"] = new object[0];
+            var empty = serializer.Serialize(root);
+            store.Save(empty);
+            store.Initialize(true);
+            Check(store.Load() == empty, "do not repopulate an emptied recommendation group");
+
+            // Even 536 rows in the original group are insufficient without an exact match.
+            root["records"] = Enumerable.Range(1,536).Select(n => new {
+                word="词条"+n, py="", group=2, @protected=true, items=new object[0]
+            }).ToArray();
+            string unrelated = serializer.Serialize(root);
+            store.Save(unrelated);
+            store.Initialize(true);
+            Check(store.Load() == unrelated, "preserve 536 unrelated user rows");
+            if (legacyExport == null) return;
+
+            var legacy = (object[])serializer.DeserializeObject(File.ReadAllText(legacyExport));
+            Check(legacy.Length == 536, "legacy export size");
+            root["records"] = legacy;
+            var old = serializer.Serialize(root);
+            store.Save(old);
+            Check(store.Load() == old, "loading does not migrate");
+            store.Initialize(true);
+            string migrated = store.Load();
+            var updated = (Fields)serializer.DeserializeObject(migrated);
+            Check((int)updated["normalCount"] == 2 &&
+                serializer.Serialize(updated["records"]) == serializer.Serialize(new[] { original }),
+                "complete preview dictionary migrates to a single default");
+            store.Initialize(true);
+            Check(store.Load() == migrated && File.ReadAllText(json + ".bak") == old, "migration runs once and preserves backup");
+
+            var changed = (Fields)legacy[0];
+            string py = (string)changed["py"];
+            changed["py"] = "edited";
+            string edited = serializer.Serialize(root);
+            store.Save(edited);
+            store.Initialize(true);
+            Check(store.Load() == edited, "one spelling edit preserves the whole old library");
+            changed["py"] = py;
+            var choices = legacy.Cast<Fields>().Select(r => (object[])r["items"]).First(a => a.Length > 1);
+            Array.Reverse(choices);
+            edited = serializer.Serialize(root);
+            store.Save(edited);
+            store.Initialize(true);
+            Check(store.Load() == edited, "user-defined rewrite priorities preserved");
+            Array.Reverse(choices);
+            var choice = (Fields)choices[0];
+            choice["enabled"] = true;
+            edited = serializer.Serialize(root);
+            store.Save(edited);
+            store.Initialize(true);
+            Check(store.Load() == edited, "segmentation preference changes preserved");
+            choice["enabled"] = false;
+            root["records"] = legacy.Skip(1).ToArray();
+            string deleted = serializer.Serialize(root);
+            store.Save(deleted);
+            store.Initialize(true);
+            Check(store.Load() == deleted, "one deletion prevents migration");
+            root["groups"] = ((object[])root["groups"]).Concat(new[] { new { id=3, name="第三个词库" } }).ToArray();
+            root["normalCount"] = 5;
+            var custom = new[] { 1, 2, 3 }.Select(id => new {
+                word="自建"+id, py="", group=id, @protected=true, items=new object[0]
+            }).Cast<object>().ToArray();
+            root["records"] = legacy.Take(7).Concat(custom).Concat(legacy.Skip(7)).ToArray();
+            store.Save(serializer.Serialize(root));
+            store.Initialize(false);
+            var result = (Fields)serializer.DeserializeObject(store.Load());
+            Check((int)result["normalCount"] == 5 && ((object[])result["groups"]).Length == 3 &&
+                serializer.Serialize(result["records"]) == serializer.Serialize(new[] { original }.Concat(custom).ToArray()),
+                "migration keeps personal additions, extra groups and display preferences");
+            ((Fields)original)["py"] = "custom";
+            root["records"] = legacy.Concat(new[] { original }).ToArray();
+            store.Save(serializer.Serialize(root));
+            store.Initialize(true);
+            result = (Fields)serializer.DeserializeObject(store.Load());
+            Check(serializer.Serialize(result["records"]) == serializer.Serialize(new[] { original }),
+                "a user-defined phrase wins a name collision");
+        }
+
+        public static void Main(string[] args)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "MatouProfileTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                Run(folder);
+                Migration(Path.Combine(folder, "upgrade"), args.Length == 0 ? null : args[0]);
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+    }
+}

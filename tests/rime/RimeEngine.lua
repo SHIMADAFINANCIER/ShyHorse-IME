@@ -15,6 +15,15 @@ local function check(text, expected, minimum)
   return rows
 end
 
+-- Release exports contain the single starter rule. The historical regression
+-- corpus is exported only on an explicit ExportRime.ps1 -LegacyFixtures run.
+if data.words['你家里人身体健康'] then
+  for key in pairs(data.words) do assert(key == '你家里人身体健康', 'unexpected bundled rule: ' .. key) end
+  assert(check('你家里人身体健康', '你加里仁身体健康', 1)[1].text == '你加里仁身体健康')
+  print('Single-rule release engine test passed.')
+  return
+end
+
 local examples = {
   ['屌']='8==D', ['鸡巴']='8==D', ['逼']='(i)',
   ['你妈']='你蟆', ['家里死完了']='+里4丸了'

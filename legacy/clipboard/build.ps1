@@ -16,7 +16,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path '.build' | Out-Null
     Invoke-MafuCompile @('/out:.build\MakeIcon.exe','..\..\tools\MakeIcon.cs')
-    & '.\.build\MakeIcon.exe' '.\Logo.xaml' '.\.build\Mafu.ico'
+    & '.\.build\MakeIcon.exe' '..\..\assets\ShyHorse.png' '.\.build\Mafu.ico'
     if ($LASTEXITCODE -ne 0) { throw "Icon build failed." }
     # Embed the same source tables that feed the Rime export. The finished
     # clipboard tool remains self-contained when copied out of .build.
@@ -28,7 +28,7 @@ try {
         '/resource:..\..\lexicon\pinyin\首字母.tsv,initials.tsv',
         'VariantEngine.cs'
     )
-    $app = @('/resource:Main.xaml,Main.xaml','/resource:Logo.xaml,Logo.xaml',
+    $app = @('/resource:Main.xaml,Main.xaml','/resource:..\..\assets\ShyHorse.png,ShyHorse.png',
         '/win32icon:.build\Mafu.ico','/win32manifest:..\..\assets\App.manifest',
         'App.cs','WindowBridge.cs') + $engine
     Invoke-MafuCompile (@('/target:winexe','/out:.build\Mafu.exe') + $app)

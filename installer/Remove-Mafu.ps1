@@ -1,36 +1,79 @@
 ﻿[CmdletBinding()]
-param([switch]$Preview)
+param(
+    [switch]$Launch,
+    [switch]$Preview,
+    [switch]$Apply,
+    [switch]$RemoveUserData,
+    [switch]$RemoveWeasel,
+    [guid]$Report = [Guid]::Empty,
+    [string]$OwnerSid
+)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-function Show-MafuNotice([string]$text, [string]$icon='Information') {
-    [void][Windows.Forms.MessageBox]::Show($text,'马头输入法','OK',$icon)
-}
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot 'Common.ps1')
 try {
-    . (Join-Path $PSScriptRoot 'Common.ps1')
-    if (![Environment]::Is64BitProcess -or (!$Preview -and !(Test-MafuAdministrator)) -or $PSScriptRoot -ne $MafuRoot) {
+    if (![Environment]::Is64BitProcess -or $PSScriptRoot -ne $MafuRoot) {
         throw '请从 Windows 设置或开始菜单使用卸载按钮。'
     }
+    if ($OwnerSid -and $OwnerSid -ne $MafuSid) { throw '授权账户与安装账户不同，已停止操作。' }
     Assert-MafuLocation $MafuRoot
     Assert-MafuLocation $MafuState
     foreach ($file in $MafuPayload) { Assert-MafuLocation (Join-Path $MafuRoot $file) }
+    if ($Launch) {
+        # Keep the installed executable unlocked for removal. This ordinary
+        # process owns only its unique temporary file, even after cancellation.
+        $copy = Join-Path ([IO.Path]::GetTempPath()) ('Matou-Uninstall-' + [guid]::NewGuid().ToString('N') + '.exe')
+        [IO.File]::Copy($MafuUninstall, $copy, $false)
+        try {
+            $wizard = Start-Process -FilePath $copy -WorkingDirectory "$env:SystemRoot\System32" -PassThru
+            try { $wizard.WaitForExit(); $status = $wizard.ExitCode } finally { $wizard.Dispose() }
+        } finally {
+            Assert-MafuLocation $copy
+            if (Test-Path -LiteralPath $copy -PathType Leaf) { Remove-Item -LiteralPath $copy }
+        }
+        exit $status
+    }
     $state = Get-Content -LiteralPath $MafuState -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($state.owner -ne $MafuSid) { throw '请在安装马头输入法的账户下卸载。' }
-    $dedicated = $false
-    try { $dedicated = Test-MafuDedicatedHost $state } catch { $dedicated = $false }
-    $prompt = if ($dedicated) { 'ask' } else { 'ask-shared' }
-    if ($Preview) { Write-Output $prompt; & $MafuAdmin inspect; exit 0 }
-    & $MafuAdmin $prompt
-    $answer = $LASTEXITCODE
-    if ($answer -eq 0) { exit 0 }
-    if ($answer -notin @(1,2)) { throw '未确认卸载操作。' }
-    $removeHost = ($answer -eq 2 -and $dedicated)
+    Assert-MafuUserPath $state
+    if ($Preview -or $RemoveWeasel) {
+        $dedicated = $false
+        try {
+            if (Test-MafuDedicatedHost $state) {
+                & $MafuAdmin inspect
+                $dedicated = $LASTEXITCODE -eq 0
+            }
+        } catch { $dedicated = $false }
+        if ($Preview) {
+            if ($dedicated) { Write-Output 'MAFU_DEDICATED' }
+            Write-Output 'MAFU_DONE'
+            exit 0
+        }
+        if (!$dedicated) { throw '当前小狼毫并非专用安装，或用户资料已变化。请取消勾选移除小狼毫。' }
+    }
+    if (!$Apply) { throw '请在卸载向导中确认移除选项。' }
+    if (!(Test-MafuAdministrator)) {
+        Write-Output 'MAFU_STAGE 15 正在请求系统授权'
+        $options = @('-Apply')
+        if ($RemoveUserData) { $options += '-RemoveUserData' }
+        if ($RemoveWeasel) { $options += '-RemoveWeasel' }
+        Write-Output 'MAFU_STAGE 35 正在移除输入方案和系统入口'
+        Invoke-MafuAdminScript $PSCommandPath $options
+        if (Test-Path -LiteralPath $MafuState) { throw '部分程序文件尚未移除，请稍后重试。' }
+        Write-Output 'MAFU_STAGE 100 卸载完成'
+        Write-Output 'MAFU_DONE'
+        exit 0
+    }
+    # Recheck the actual elevated account and host before changing anything.
+    $removeHost = $RemoveWeasel.IsPresent
+    Write-Output 'MAFU_STAGE 25 正在关闭候选窗和设置'
+    Stop-MafuCandidates
+    Wait-MafuPayload
     if ($removeHost) {
         & $MafuAdmin inspect
         if ($LASTEXITCODE -ne 0 -or !(Test-MafuDedicatedHost $state)) { throw '小狼毫配置已变化。请重新打开卸载程序。' }
     }
-
-    # A cancelled preview or confirmation must leave the running panel alone.
-    Stop-MafuCandidates
+    Write-Output 'MAFU_STAGE 45 正在移除输入方案和系统入口'
     $reg = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Rime\Weasel' -ErrorAction SilentlyContinue
     $hasHost = $reg -and $reg.WeaselRoot -and (Test-Path -LiteralPath (Join-Path $reg.WeaselRoot 'WeaselServer.exe'))
     $restore = $hasHost -and $state.replaceBase -and !$removeHost
@@ -73,6 +116,18 @@ try {
         }
     }
 
+    if ($RemoveUserData) {
+        Write-Output 'MAFU_STAGE 80 正在清理马头输入法词库和偏好设置'
+        Invoke-MafuProfile '--remove-profile'
+        if ($removeHost) {
+            $dir = Get-MafuUserPath
+            Assert-MafuLocation $dir
+            if ((Test-Path -LiteralPath $dir -PathType Container) -and !(Get-ChildItem -LiteralPath $dir -Force)) {
+                [IO.Directory]::Delete($dir, $false)
+            }
+        }
+    }
+    Write-Output 'MAFU_STAGE 90 正在移除快捷方式和程序文件'
     $shell = New-Object -ComObject WScript.Shell
     foreach ($path in @($MafuShortcut) + $MafuCandidateLinks) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
@@ -90,10 +145,10 @@ try {
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }
     if (!(Get-ChildItem -LiteralPath $MafuRoot -Force)) { [IO.Directory]::Delete($MafuRoot, $false) }
-    if ($removeHost) { Show-MafuNotice '已卸载马头输入法和小狼毫。已打开的应用可能需要重新打开才能刷新键盘列表。' }
-    else { Show-MafuNotice '已卸载马头输入法。小狼毫及其他自定义数据已保留。' }
+    Write-Output 'MAFU_STAGE 100 卸载完成'
+    Write-Output 'MAFU_DONE'
+    exit 0
 } catch {
-    if ($Preview) { throw }
-    Show-MafuNotice ('卸载未完成。' + [Environment]::NewLine + $_.Exception.Message) 'Error'
+    Write-MafuFailure $_.Exception.Message $Report
     exit 1
 }

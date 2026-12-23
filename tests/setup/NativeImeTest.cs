@@ -98,25 +98,29 @@ internal static class NativeImeTest
                 throw new Exception("Mafu is not the current profile on the test form.");
             Console.WriteLine("PASS Windows activated 马头输入法 " + active.profile + " on the test window.");
             uint clip = GetClipboardSequenceNumber();
+            const string phrase = "你家里人身体健康", rewrite = "你加里仁身体健康";
+            const string spelling = "nijialirenshentijiankang";
             if (args.Length == 1 && args[0] == "-manual")
             {
                 var timer = Stopwatch.StartNew();
-                while (timer.Elapsed.TotalSeconds < 210 && form.Visible && box.Text != "下鹿没闪") Pump(50);
-                if (box.Text != "下鹿没闪" || box.PasteCount != 0 || box.ImeCount == 0)
+                while (timer.Elapsed.TotalSeconds < 210 && form.Visible && box.Text != rewrite) Pump(50);
+                if (box.Text != rewrite || box.PasteCount != 0 || box.ImeCount == 0)
                     throw new Exception("Manual composition was not completed.");
-                Console.WriteLine("PASS 下鹿没闪, paste blocked, IME messages=" + box.ImeCount);
+                Console.WriteLine("PASS " + rewrite + ", paste blocked, IME messages=" + box.ImeCount);
                 return 0;
             }
-            string[] expect = {"下路没闪","下鹿没闪","下路没⚡"};
+            // Requires the initial one-entry recommendation and default 2+4 layout.
+            string[] expect = {phrase, rewrite};
+            int[] number = {1, 3};
             for (int i = 0; i < expect.Length; i++)
             {
                 box.Clear();
-                foreach (char c in "xialumeishan") Hit(form, box, c);
+                foreach (char c in spelling) Hit(form, box, c);
                 Pump(200);
-                Hit(form, box, (char)('1' + i)); Pump(300);
-                if (box.Text != expect[i]) throw new Exception("Unexpected selection #" + (i + 1) +
-                    " (length " + box.Text.Length + ", ASCII spelling " + box.Text.StartsWith("xialu") + ")");
-                Console.WriteLine("PASS xialumeishan + " + (i+1) + " -> " + expect[i]);
+                Hit(form, box, (char)('0' + number[i])); Pump(300);
+                if (box.Text != expect[i]) throw new Exception("Unexpected selection #" + number[i] +
+                    " (length " + box.Text.Length + ", ASCII spelling " + box.Text.StartsWith(spelling) + ")");
+                Console.WriteLine("PASS " + spelling + " + " + number[i] + " -> " + expect[i]);
             }
             if (clip != GetClipboardSequenceNumber() || box.PasteCount != 0) throw new Exception("Clipboard changed or paste received.");
             Console.WriteLine("PASS no paste and unchanged clipboard. IME messages: " + box.ImeCount);

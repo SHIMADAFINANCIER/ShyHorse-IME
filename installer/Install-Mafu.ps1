@@ -3,14 +3,23 @@ param(
     [switch]$InstallWeasel,
     [switch]$Remove,
     [switch]$CheckOnly,
-    [switch]$AdoptInstalledHost
+    [switch]$Wizard,
+    [switch]$EmptyProfile,
+    [switch]$NoStartup
 )
-# -InstallWeasel permits installing the upstream Windows IME if it is missing.
-# -AdoptInstalledHost is only for migration of a dedicated 2.0 installation.
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $source = Join-Path $PSScriptRoot 'rime'
-if (!(Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\tools\Package.ps1'))) {
-    throw '当前目录是安装脚本源码。请在仓库根目录运行 .\tools\Package.ps1，解压 dist 下的安装包后再运行安装程序。'
+if (!(Test-Path -LiteralPath $source)) { throw '请使用完整的马头输入法安装程序。' }
+. (Join-Path $PSScriptRoot 'installer\Common.ps1')
+trap {
+    if (!$Wizard) { throw }
+    Write-MafuFailure $_.Exception.Message ([guid]::Empty)
+    exit 1
+}
+function Write-MafuStage([int]$value, [string]$text) {
+    if ($Wizard) { Write-Output "MAFU_STAGE $value $text" }
+    else { Write-Output $text }
 }
 $version = '0.18.0.0'
 $file = "weasel-$version-installer.exe"
@@ -45,12 +54,6 @@ function Get-MafuWeaselRoot {
     return $null
 }
 
-function Get-MafuUserPath {
-    $location = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Rime\Weasel' -ErrorAction SilentlyContinue).RimeUserDir
-    if (!$location) { return (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Rime') }
-    return [Environment]::ExpandEnvironmentVariables($location)
-}
-
 function Get-MafuChannel($manifest) {
     if ($manifest.channel -is [string] -and $manifest.channel -cmatch '\A[0-9a-f]{32}\z') {
         return $manifest.channel
@@ -59,20 +62,28 @@ function Get-MafuChannel($manifest) {
     return [Guid]::NewGuid().ToString('N')
 }
 
-function Write-MafuProfileFiles([string]$dir, [string]$channel, [string]$filterSource) {
-    $hashes = [ordered]@{}
-    New-Item -Path (Join-Path $dir 'lua') -ItemType Directory -Force | Out-Null
-    foreach ($item in $rel) {
-        $dest = Join-Path $dir $item
-        if ($item -eq 'lua\mafu_filter.lua') {
-            [IO.File]::WriteAllText($dest, $filterSource.Replace('__MATOU_PIPE_KEY__', $channel), $encoding)
+# Stage the five scheme files, stamp and default patch beside their targets.
+# Replacing rather than truncating protects other names for a hard-linked file.
+$changes = [Collections.Generic.List[object]]::new()
+function Write-MafuFile([string]$dest, [byte[]]$bytes, [string]$previous) {
+    $temp = $dest + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    $backup = $temp + '.original'
+    $stream = [IO.File]::Open($temp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+        $hash = (Get-FileHash -LiteralPath $temp).Hash
+        Assert-MafuLocation $dest
+        if ($previous) {
+            if ((Get-FileHash -LiteralPath $dest).Hash -ne $previous) { throw "配置已变化，已停止更新。$dest" }
+            [IO.File]::Replace($temp, $dest, $backup)
         } else {
-            Copy-Item -LiteralPath (Join-Path $source $item) -Destination $dest -Force
+            [IO.File]::Move($temp, $dest)
         }
-        # The installed Lua filter differs from the distributable template.
-        $hashes[$item] = (Get-FileHash -LiteralPath $dest).Hash
+        $changes.Add([pscustomobject]@{path=$dest; backup=$backup; hash=$hash})
+        return $hash
+    } finally {
+        if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp }
     }
-    return $hashes
 }
 
 function Invoke-MafuDeploy([string]$folder) {
@@ -88,65 +99,74 @@ function Install-MafuHost {
     if (!(Test-Path -LiteralPath $setup)) {
         New-Item -Path $cache -ItemType Directory -Force | Out-Null
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Write-Output '正在从 Rime 官方 GitHub 下载小狼毫 0.18.0…'
+        Write-MafuStage 18 '正在从 Rime 官方 GitHub 下载小狼毫 0.18.0…'
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $setup -TimeoutSec 150
     }
     if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $sha) {
         throw "安装包与官方发行文件的校验值不同，已停止。请检查 $setup"
     }
-    Write-Output '已校验官方安装包。正在安装小狼毫…'
+    Write-MafuStage 25 '已校验官方安装包。正在安装小狼毫…'
     $proc = Start-Process -FilePath $setup -ArgumentList '/S' -WorkingDirectory "$env:SystemRoot\System32" -WindowStyle Hidden -PassThru
     if (!$proc.WaitForExit(180000)) { throw '小狼毫安装尚未结束。请等待安装结束后再运行本脚本。' }
     if ($proc.ExitCode -ne 0) { throw "小狼毫安装没有完成，返回值 $($proc.ExitCode)。" }
 }
 
-if ($Remove -and $InstallWeasel) { throw '不能同时安装和移除。' }
-$install = Get-MafuWeaselRoot
-$fresh = !$install -and !(Test-Path -LiteralPath (Get-MafuUserPath))
-if (!$Remove) {
-    foreach ($item in $rel) {
-        if (!(Test-Path -LiteralPath (Join-Path $source $item) -PathType Leaf)) { throw "缺少文件 $item" }
+if (![Environment]::Is64BitProcess) { throw '请使用 64 位 Windows 安装程序。' }
+if ($Remove) {
+    if ($InstallWeasel) { throw '不能同时安装和移除。' }
+    if (!$CheckOnly -and (Test-Path -LiteralPath $MafuUninstall -PathType Leaf)) {
+        Start-Process -FilePath $MafuUninstall -WorkingDirectory "$env:SystemRoot\System32"
     }
-    $mafuVersion = & (Join-Path $PSScriptRoot 'installer\Get-MafuVersion.ps1')
+    return
 }
+Write-MafuStage 12 '正在检查输入法和安装组件'
+$install = Get-MafuWeaselRoot
+$mafuVersion = & (Join-Path $PSScriptRoot 'installer\Get-MafuVersion.ps1')
+foreach ($item in $rel) {
+    if (!(Test-Path -LiteralPath (Join-Path $source $item) -PathType Leaf)) { throw "缺少文件 $item" }
+}
+foreach ($fileName in $MafuPayload) {
+    $dir = if ($fileName -eq 'Uninstall.exe') { $PSScriptRoot } else { Join-Path $PSScriptRoot 'installer' }
+    if (!(Test-Path -LiteralPath (Join-Path $dir $fileName) -PathType Leaf)) { throw "缺少组件 $fileName" }
+}
+$filterSource = [IO.File]::ReadAllText((Join-Path $source 'lua\mafu_filter.lua'), $encoding)
+if (!$filterSource.Contains('__MATOU_PIPE_KEY__')) { throw '输入法候选配置与安装包版本不匹配。' }
 if ($CheckOnly) {
-    if (!$Remove) { Write-Output ("马头输入法版本  " + $mafuVersion) }
+    Write-Output ("马头输入法版本  " + $mafuVersion)
     Write-Output ("小狼毫目录  " + $install)
     Write-Output ("方案目录  " + (Get-MafuUserPath))
     Write-Output ("方案文件  " + $rel.Count)
     return
 }
-. (Join-Path $PSScriptRoot 'installer\Common.ps1')
-if ($Remove -and (Test-Path -LiteralPath $MafuUninstall)) {
-    Start-Process -FilePath $MafuUninstall -WindowStyle Hidden
-    return
+Assert-MafuLocation $MafuRoot
+Assert-MafuLocation $MafuState
+$previousApp = $null
+if (Test-Path -LiteralPath $MafuState) {
+    $previousApp = Get-Content -LiteralPath $MafuState -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($previousApp.owner -ne $MafuSid) { throw '安装记录属于其他 Windows 账户。' }
 }
-if (!$Remove) {
-    if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'installer\MatouCandidates.exe') -PathType Leaf)) {
-        throw '未找到游戏候选窗程序。请完整解压安装包。'
-    }
-    $filterSource = [IO.File]::ReadAllText((Join-Path $source 'lua\mafu_filter.lua'), $encoding)
-    if (!$filterSource.Contains('__MATOU_PIPE_KEY__')) { throw '输入法候选配置与安装包版本不匹配。' }
-}
+Assert-MafuUserPath $previousApp
+$fresh = !$install -and !(Test-Path -LiteralPath (Get-MafuUserPath))
 if (!$install -and $InstallWeasel) {
     Install-MafuHost
     $install = Get-MafuWeaselRoot
+    Assert-MafuUserPath $previousApp
 }
-if (!$install -and !$Remove) {
-    throw '未检测到小狼毫。请先安装小狼毫 0.18.0 或运行安装马头输入法.cmd。'
-}
+if (!$install) { throw '未检测到小狼毫。请先安装小狼毫 0.18.0 或运行马头输入法安装向导。' }
+Write-MafuStage 35 '正在检查现有配置和用户词库'
 $userDir = Get-MafuUserPath
 $custom = Join-Path $userDir 'default.custom.yaml'
 $hasCustom = Test-Path -LiteralPath $custom
+$customHash = if ($hasCustom) { (Get-FileHash -LiteralPath $custom).Hash }
 $old = if ($hasCustom) { [IO.File]::ReadAllText($custom, $encoding) } else { '' }
 $stamp = Join-Path $userDir 'mafu-installed.json'
+$stampHash = if (Test-Path -LiteralPath $stamp) { (Get-FileHash -LiteralPath $stamp).Hash }
 $owned = if (Test-Path -LiteralPath $stamp) { Get-Content -LiteralPath $stamp -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
-if ($owned -and !$Remove) {
+if ($owned) {
     Write-Output ("检测到马头输入法 {0}，正在原地更新到 {1}，无需先卸载。" -f $owned.version, $mafuVersion)
 }
-if ($Remove -and !$owned) { Write-Output '此目录没有由本脚本安装的马头输入法。'; return }
 $next = $old
-if (!$Remove -and !$old.Contains('# mafu-profile') -and $old -notmatch '(?m)schema:\s*[''"]?mafu\b') {
+if (!$old.Contains('# mafu-profile') -and $old -notmatch '(?m)schema:\s*[''"]?mafu\b') {
     if (($fresh -or $install -like '*weasel-0.18.0') -and [string]::IsNullOrWhiteSpace($old)) { $next = $freshPatch }
     elseif ([string]::IsNullOrWhiteSpace($old)) { $next = $defaultPatch }
     elseif ($old -match '(?m)^patch:[ \t]*(?:#[^\n]*)?\r?$' -and $old -notmatch '(?m)^[^ \t\r\n#][^\n]*\r?\n(?=[^\s#])' -and $old -notmatch 'schema_list/@before 0') {
@@ -160,79 +180,98 @@ if (!$Remove -and !$old.Contains('# mafu-profile') -and $old -notmatch '(?m)sche
         throw '检测到已有的复杂 Rime 配置，原配置保持不变。请按说明手动把马头输入法加入方案列表。'
     }
 }
-if ($Remove) {
-    $next = [regex]::Replace($old, '(?m)^[ \t]*' + [regex]::Escape($patchLine.TrimStart()) + '[ \t]*(?:\r?\n|$)', '')
-    $next = [regex]::Replace($next, '(?m)^[ \t]*- schema: mafu  # mafu-profile[ \t]*(?:\r?\n|$)', '')
-}
 
-# A different file under the same name is never replaced without ownership.
-Assert-MafuLocation $userDir
-Assert-MafuLocation (Join-Path $userDir 'lua')
-Assert-MafuLocation $stamp
+$prior = @{}
 foreach ($item in $rel) {
     $dest = Join-Path $userDir $item
-    $previous = if ($owned) { $owned.hashes.$item } else { $null }
     Assert-MafuLocation $dest
     if (Test-Path -LiteralPath $dest) {
-        $disk = (Get-FileHash -LiteralPath $dest).Hash
-        if ($disk -ne $previous) { throw "已有同名文件或文件经过本地修改，已保留它。请先检查 $dest" }
+        $prior[$item] = (Get-FileHash -LiteralPath $dest).Hash
+        if (!$owned -or $prior[$item] -ne $owned.hashes.$item) {
+            throw "已有同名文件或文件经过本地修改，已保留它。请先检查 $dest"
+        }
     }
 }
-if (Test-Path -LiteralPath $MafuState) {
-    $previousApp = Get-Content -LiteralPath $MafuState -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($previousApp.owner -ne $MafuSid) { throw '安装记录属于其他 Windows 账户。' }
-    Stop-MafuCandidates
-}
-if (!$Remove) {
+if ($previousApp) { Stop-MafuCandidates }
+$deployed = $false
+try {
+    Write-MafuStage 45 '正在更新马头输入方案'
+    [void][IO.Directory]::CreateDirectory((Join-Path $userDir 'lua'))
     $channel = Get-MafuChannel $owned
-    $hashes = Write-MafuProfileFiles $userDir $channel $filterSource
+    $hashes = [ordered]@{}
+    foreach ($item in $rel) {
+        if ($item -eq 'lua\mafu_filter.lua') {
+            $bytes = $encoding.GetBytes($filterSource.Replace('__MATOU_PIPE_KEY__', $channel))
+        } else {
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $source $item))
+        }
+        $hashes[$item] = Write-MafuFile (Join-Path $userDir $item) $bytes $prior[$item]
+    }
     $created = if ($owned) { $owned.created } else { !$hasCustom }
     $wasEmpty = if ($owned) { $owned.wasEmpty } else { $old.Length -eq 0 }
     $record = [ordered]@{version=$mafuVersion; created=$created; wasEmpty=$wasEmpty; hashes=$hashes; channel=$channel}
-    [IO.File]::WriteAllText($stamp,($record | ConvertTo-Json -Depth 4),$encoding)
-}
-if ($next -cne $old) {
-    if ($hasCustom -and !$Remove) {
-        $backupPath = Join-Path $userDir ('default.custom.yaml.before-mafu-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
-        Copy-Item -LiteralPath $custom -Destination $backupPath
+    $json = $record | ConvertTo-Json -Depth 4
+    [void](Write-MafuFile $stamp $encoding.GetBytes($json) $stampHash)
+    if ($next -cne $old) {
+        $content = $encoding.GetBytes($next)
+        if ($hasCustom) {
+            $backupPath = Join-Path $userDir ('default.custom.yaml.before-mafu-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
+            [IO.File]::Copy($custom, $backupPath, $false)
+            $before = [IO.File]::ReadAllBytes($backupPath)
+            if ($before.Length -ge 3 -and $before[0] -eq 239 -and $before[1] -eq 187 -and $before[2] -eq 191) {
+                $content = [Text.Encoding]::UTF8.GetPreamble() + $content
+            }
+        }
+        [void](Write-MafuFile $custom $content $customHash)
     }
-    if ($Remove -and $owned.wasEmpty -and ($old -ceq $defaultPatch -or $old -ceq $freshPatch)) {
-        if ($owned.created) { Remove-Item -LiteralPath $custom }
-        else { [IO.File]::WriteAllText($custom, '', $encoding) }
-    } else { [IO.File]::WriteAllText($custom,$next,$encoding) }
-}
-if ($Remove) {
-    foreach ($item in $rel) {
-        $dest = Join-Path $userDir $item
-        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest }
-    }
-    Remove-Item -LiteralPath $stamp
-}
-if ($install) {
-    Write-Output '正在部署小狼毫。期间可能短暂提示「算法服务维护中」，请等待完成。'
+    Write-MafuStage 56 '正在部署小狼毫，请稍候'
+    $deployed = $true
     Invoke-MafuDeploy $install
+    $profile = Join-Path $userDir 'build\mafu.schema.yaml'
+    $list = Join-Path $userDir 'build\default.yaml'
+    $deployedVersion = '^  version: ["'']?' + [regex]::Escape($mafuVersion) + '["'']?\s*$'
+    if (!(Test-Path -LiteralPath $profile) -or !(Test-Path -LiteralPath $list) -or
+         !(Select-String -LiteralPath $profile -Pattern $deployedVersion -Encoding UTF8 -Quiet) -or
+         !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*segments' -Encoding UTF8 -Quiet) -or
+         !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*literal_key' -Encoding UTF8 -Quiet) -or
+         !(Select-String -LiteralPath $profile -Pattern 'lua_translator@\*mafu_filter\*literal' -Encoding UTF8 -Quiet) -or
+         !(Select-String -LiteralPath $profile -Pattern 'lua_filter@\*mafu_filter' -Encoding UTF8 -Quiet) -or
+         !(Select-String -LiteralPath $list -Pattern 'schema:\s*"?mafu\b' -Encoding UTF8 -Quiet)) {
+        throw "未确认部署完成。请检查 $userDir 中的 default.custom.yaml 以及小狼毫部署结果。"
+    }
+    if (!(Get-Process -Name WeaselServer -ErrorAction SilentlyContinue)) {
+        Start-Process -FilePath (Join-Path $install 'WeaselServer.exe') -WindowStyle Hidden -WorkingDirectory $install
+    }
+    Write-MafuStage 74 '正在注册系统输入法和开始菜单入口，请允许系统授权'
+    $component = Join-Path $PSScriptRoot 'installer\Register-Mafu.ps1'
+    & $component -OwnWeasel:$fresh -NoStartup:$NoStartup
+    if ($LASTEXITCODE) { throw 'Windows 注册步骤未完成，请检查授权后重试。' }
+} catch {
+    # Roll back only the files we wrote, never edits made during deployment.
+    $cause = $_
+    foreach ($change in $changes) {
+        Assert-MafuLocation $change.path
+        if (!(Test-Path -LiteralPath $change.path -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $change.path).Hash -ne $change.hash) { continue }
+        if (Test-Path -LiteralPath $change.backup -PathType Leaf) {
+            Assert-MafuLocation $change.backup
+            [IO.File]::Replace($change.backup, $change.path, [NullString]::Value)
+        } else {
+            Remove-Item -LiteralPath $change.path
+        }
+    }
+    if ($deployed) { try { Invoke-MafuDeploy $install } catch { Write-Warning $_.Exception.Message } }
+    if ($previousApp -and !(Test-MafuAdministrator) -and (Test-Path -LiteralPath $MafuCandidates)) {
+        Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -WindowStyle Hidden
+    }
+    throw $cause
 }
-if ($Remove) { Write-Output '已移除马头输入法，保留小狼毫和其他输入方案。'; return }
-$profile = Join-Path $userDir 'build\mafu.schema.yaml'
-$list = Join-Path $userDir 'build\default.yaml'
-$deployedVersion = '^  version: ["'']?' + [regex]::Escape($mafuVersion) + '["'']?\s*$'
-if (!(Test-Path -LiteralPath $profile) -or !(Test-Path -LiteralPath $list) -or
-     !(Select-String -LiteralPath $profile -Pattern $deployedVersion -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*segments' -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $profile -Pattern 'lua_processor@\*mafu_filter\*literal_key' -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $profile -Pattern 'lua_translator@\*mafu_filter\*literal' -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $profile -Pattern 'lua_filter@\*mafu_filter' -Encoding UTF8 -Quiet) -or
-     !(Select-String -LiteralPath $list -Pattern 'schema:\s*"?mafu\b' -Encoding UTF8 -Quiet)) {
-    throw "未确认部署完成。请检查 $userDir 中的 default.custom.yaml 以及小狼毫部署结果。"
+foreach ($change in $changes) {
+    if (Test-Path -LiteralPath $change.backup -PathType Leaf) { Remove-Item -LiteralPath $change.backup }
 }
-if (!(Get-Process -Name WeaselServer -ErrorAction SilentlyContinue)) {
-    Start-Process -FilePath (Join-Path $install 'WeaselServer.exe') -WindowStyle Hidden -WorkingDirectory $install
-}
-$component = Join-Path $PSScriptRoot 'installer\Register-Mafu.ps1'
-$procArgs = @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',$component)
-if ($fresh -or ($AdoptInstalledHost -and $owned -and $owned.wasEmpty)) { $procArgs += '-OwnWeasel' }
-& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @procArgs
-if ($LASTEXITCODE) {throw '已部署小狼毫方案，但 Windows 注册步骤未完成。'}
+Write-MafuStage 92 '正在初始化独立用户词库并保留已有设置'
+if ($EmptyProfile -and !$previousApp) { Invoke-MafuProfile '--init-profile empty' }
+else { Invoke-MafuProfile '--init-profile recommended' }
 if (!(Test-MafuAdministrator)) {
     # Launch here, after the elevated registration helper returns. The panel
     # needs only the original interactive user's rights.
@@ -243,6 +282,5 @@ if (!(Test-MafuAdministrator)) {
 } else {
     Write-Output '安装程序当前有管理员权限。请在开始菜单打开「马头输入法游戏候选窗」，让它以普通权限运行。'
 }
-Write-Output ("马头输入法 {0} 已部署。按 Win + 空格选择「马头输入法」。" -f $mafuVersion)
-Write-Output '在记事本试打 xialumeishan。1、2 正常输入，3～6 混排整句与分段替写。请看候选标签选词，逐词选完后按 Enter 提交整句，或按 Tab 分段上屏。'
-Write-Output '分段时，每次手动发送后重新打开聊天框，按空格取下一段。详见「分段输入说明.txt」。'
+Write-MafuStage 100 '安装完成'
+Write-Output 'MAFU_DONE'

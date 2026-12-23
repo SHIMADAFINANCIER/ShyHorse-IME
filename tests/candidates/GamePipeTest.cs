@@ -192,7 +192,7 @@ internal static class GamePipeTest
         }
         int unused;
         var menu = Native(out unused);
-        Require(menu.Length <= 6, "A 0.6 page must have at most six rows.");
+        Require(menu.Length <= 6, "A candidate page must have at most six rows.");
         if (phrase == "xialumeishan" && compare)
         {
             RequireMixed(menu);
@@ -389,6 +389,52 @@ internal static class GamePipeTest
             Require(CandidateMenu.Parse(invalid, out index) == null, "Accepted malformed menu.");
         Console.WriteLine("PASS bounded rich packets, empty tail, legacy fallback and invalid data");
     }
+    static void CheckNormalCounts(string channel, string user)
+    {
+        const string source = "你家里人身体健康", rewrite = "你加里仁身体健康";
+        const string raw = "nijialirenshentijiankang";
+        var file = Path.Combine(user, "matou-user.tsv");
+        Require(!File.Exists(file), "Expected an isolated, empty user profile.");
+        RimeSetProperty(session, "client_type", "tsf");
+        RimeSetProperty(session, "client_app", "league of legends.exe");
+        using (var pipe = new CandidatePipe(channel, OnMenu, OnProgress))
+        {
+            pipe.Start();
+            // Inspect the release without a profile, an old profile with no
+            // preference, and every supported quota in the same live session.
+            for (int mode = -1; mode <= 6; ++mode)
+            {
+                int count = mode <= 0 ? 2 : mode;
+                if (mode >= 0)
+                {
+                    string pref = mode == 0 ? "" : "N\t" + count + "\n";
+                    File.WriteAllText(file, "MATOU1\n" + pref + "T\t" + source + "\t" + raw +
+                        "\nW\t" + source + "\t" + rewrite + "\n", new UTF8Encoding(false));
+                }
+                string[] menu = TypeFixture(raw, false);
+                CheckMenu("Configured ordinary quota " + mode);
+                lock (Sync)
+                {
+                    Require(page.Spelling == "ni jia li ren shen ti jian kang", "Unexpected spelling: " + page.Spelling);
+                    Require(menu.Length == 6 && menu[0] == source && menu.Distinct().Count() == 6,
+                        "Missing normal fallback or unexpected duplicate");
+                    for (int i = 0; i < menu.Length; ++i)
+                    {
+                        var row = page.Rows[i];
+                        Require(i == count ? row.Kind == "F" && row.Text == rewrite :
+                            row.Kind == "N" || row.Kind == "P" || row.Kind == "W",
+                            "Incorrect rewrite position for quota " + count);
+                    }
+                }
+                if (count < 6)
+                    Choose(menu, count + 1);
+                else Press(0xff1b);
+                Require(CheckMenu("Closed configured menu").Length == 0 && TakeCommit() == "",
+                    "Unexpected extra commit after closing configured menu");
+            }
+        }
+        Console.WriteLine("PASS release and old-profile defaults, normal quotas 1-6, fallback and rewrite positions");
+    }
     static void Run(string channel, bool enabled)
     {
         RimeSetProperty(session, "client_type", "tsf");
@@ -474,7 +520,8 @@ internal static class GamePipeTest
             if (RimeStartMaintenance(1) != 0) RimeJoinMaintenanceThread();
             session = RimeCreateSession();
             Require(session != IntPtr.Zero && RimeSelectSchema(session, "mafu") != 0, "Mafu schema unavailable.");
-            Run(args[2], args[3] == "enabled");
+            if (args[3] == "profile") CheckNormalCounts(args[2], args[1]);
+            else Run(args[2], args[3] == "enabled");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

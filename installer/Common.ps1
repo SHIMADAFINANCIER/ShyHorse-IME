@@ -15,13 +15,115 @@ $MafuCandidateLinks = @(
 $MafuSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $MafuBaseId = '0804:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-1C9267529467}'
 $MafuId = '0804:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{EBBDEC02-3DE0-4695-971B-80D9BB6C871E}'
-$MafuPayload = @('Uninstall.exe','Mafu.ico','Common.ps1','Remove-Mafu.ps1','MafuControl.exe','MafuControl32.exe','MatouCandidates.exe')
+$MafuPayload = @(
+    'Uninstall.exe','Mafu.ico','Common.ps1','Remove-Mafu.ps1','MafuControl.exe','MafuControl32.exe','MatouCandidates.exe',
+    'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll',
+    'WebView2-LICENSE.txt','WebView2-NOTICE.txt'
+)
 $WeaselHome = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Rime\weasel-0.18.0'
 $WeaselRemove = Join-Path $WeaselHome 'uninstall.exe'
 
 function Test-MafuAdministrator {
     $p = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-MafuUserPath {
+    $normal = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Rime'
+    $custom = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Rime\Weasel' -ErrorAction SilentlyContinue).RimeUserDir
+    if ([string]::IsNullOrWhiteSpace($custom)) { return $normal }
+    $expanded = [Environment]::ExpandEnvironmentVariables($custom)
+    if ($expanded -notmatch '^[a-z]:[\\/]') { throw '小狼毫使用非本机数据目录，无法安全更新。' }
+    $dir = [IO.DirectoryInfo]::new($expanded)
+    if (!$dir.Parent -or !$dir.Parent.Parent) { throw '无法确认小狼毫用户目录，已保留原有数据。' }
+    return $dir.FullName.TrimEnd('\')
+}
+
+function Assert-MafuUserPath($state) {
+    $dir = Get-MafuUserPath
+    if ($state) {
+        $expected = if ($state.profileRoot) { $state.profileRoot } else { Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Rime' }
+        if ($dir -ne $expected) { throw '小狼毫数据目录与安装时不同。请先恢复原来的用户目录。' }
+    }
+    for ($p = [IO.DirectoryInfo]::new($dir); $p; $p = $p.Parent) { Assert-MafuLocation $p.FullName }
+    foreach ($name in 'lua','build','default.custom.yaml','mafu-installed.json','matou-profile.json','matou-profile.json.bak','matou-user.tsv') {
+        Assert-MafuLocation (Join-Path $dir $name)
+    }
+}
+
+function Write-MafuFailure([string]$message, [guid]$Report) {
+    $summary = $message -replace '[\r\n]+', ' '
+    Write-Output "MAFU_ERROR $summary"
+    if ($Report -ne [guid]::Empty) {
+        $log = Join-Path ([IO.Path]::GetTempPath()) ("Matou-" + $Report + ".txt")
+        $file = [IO.File]::Open($log, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try {
+            $data = [Text.Encoding]::UTF8.GetBytes($summary)
+            $file.Write($data, 0, $data.Length)
+        } finally { $file.Dispose() }
+    }
+}
+
+function Invoke-MafuAdminScript([string]$script, [string[]]$options) {
+    $token = [Guid]::NewGuid()
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $childArgs = @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned',
+        '-File',('"' + $script + '"'),'-Report',$token.ToString(),'-OwnerSid',$MafuSid) + $options
+    try {
+        $child = Start-Process -FilePath $ps -ArgumentList $childArgs -WorkingDirectory "$env:SystemRoot\System32" -WindowStyle Hidden -Verb RunAs -PassThru
+    } catch {
+        throw '未获得管理员授权。请允许 Windows 的授权请求后重试。'
+    }
+    # Do not wait for long-lived descendants such as the Weasel server.
+    try { $child.WaitForExit(); $status = $child.ExitCode } finally { $child.Dispose() }
+    if ($status -ne 0) {
+        $log = Join-Path ([IO.Path]::GetTempPath()) ("Matou-" + $token + ".txt")
+        if (Test-Path -LiteralPath $log -PathType Leaf) {
+            Assert-MafuLocation $log
+            $details = [IO.File]::ReadAllText($log)
+            Remove-Item -LiteralPath $log
+            throw $details
+        }
+        throw '系统注册操作未完成。请在安装账户下授权后重试。'
+    }
+}
+
+function Invoke-MafuProfile([ValidateSet('--init-profile recommended','--init-profile empty','--remove-profile')][string]$action) {
+    $start = [Diagnostics.ProcessStartInfo]::new($MafuCandidates, $action)
+    $start.WorkingDirectory = $MafuRoot
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardError = $true
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $p = [Diagnostics.Process]::Start($start)
+    try {
+        $errors = $p.StandardError.ReadToEndAsync()
+        if (!$p.WaitForExit(30000)) { throw '独立用户词库操作超时，请稍后重试。' }
+        if ($p.ExitCode) {
+            $why = $errors.GetAwaiter().GetResult().Trim()
+            throw "马头输入法独立用户词库操作未完成。$why"
+        }
+    } finally { $p.Dispose() }
+}
+
+function Wait-MafuPayload {
+    # The tray process can release its event handles before the WebView DLLs unload.
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
+    foreach ($name in $MafuPayload) {
+        $path = Join-Path $MafuRoot $name
+        Assert-MafuLocation $path
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        while ($true) {
+            try {
+                $handle = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                $handle.Dispose()
+                break
+            } catch {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "程序文件仍在使用，请关闭设置和候选窗后重试。$name" }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
 }
 
 function Assert-MafuLocation([string]$path) {
@@ -36,7 +138,7 @@ function Stop-MafuCandidates {
     Assert-MafuLocation $MafuCandidates
     $stop = Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -ArgumentList '--stop' -WindowStyle Hidden -PassThru
     if (!$stop.WaitForExit(12000) -or $stop.ExitCode -ne 0) {
-        throw '游戏候选窗未退出，请在托盘菜单中退出候选窗后重试。'
+        throw '请先保存设置、关闭设置窗口并从托盘退出候选窗，然后重试。'
     }
 }
 function Invoke-MafuManager([string]$action) {
@@ -81,6 +183,7 @@ function Set-MafuTip([bool]$installing, [bool]$useBase) {
 }
 function Test-MafuDedicatedHost($state) {
     if (!$state.hostOwned -or $state.owner -ne $MafuSid) { return $false }
+    if ((Get-MafuUserPath) -ne (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Rime')) { return $false }
     $hostKey = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Rime\Weasel' -ErrorAction SilentlyContinue
     if (!$hostKey -or $hostKey.WeaselRoot -ne $WeaselHome) { return $false }
     Assert-MafuLocation (Split-Path -Parent $WeaselHome)

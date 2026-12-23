@@ -1,7 +1,6 @@
 -- ExportRime prepends this file to mafu_filter.lua. One Lua processor
 -- environment per Rime session owns the draft, undo history and pending queue.
 local generate = require('mafu_engine')
-local lexicon = require('mafu_data')
 local rejected, accepted, noop = 0, 1, 2
 local function client(ctx)
   return (ctx:get_property('client_app') or ''):lower():match('[^/\\]+$')
@@ -39,10 +38,11 @@ local function unicode_prefix(text, length)
   return text:sub(1, utf8.offset(text, length + 1) - 1)
 end
 
--- All four rewrite slots compete on the same scale. Start at the dictionary
+-- All rewrite slots compete on the same scale. Start at the dictionary
 -- priority, demote successive choices by one, and break ties in insertion
 -- order (whole first). A missing kind never reserves a slot.
-local function ranked_rewrites(source, word, last)
+local function ranked_rewrites(lexicon, source, word, last)
+  if lexicon.normal == 6 then return {} end
   local whole = lexicon.words[source]
   if not last and utf8.len(source) == 1 and (not whole or whole.rank >= 4) then
     return {} -- e.g. the low-priority 是 -> 4 rule must not reorder shi
@@ -64,7 +64,7 @@ local function ranked_rewrites(source, word, last)
 
   if not last then
     local texts = {}
-    for _, v in ipairs(generate(source)) do
+    for _, v in ipairs(generate(source, lexicon)) do
       if v.label ~= '拼音' and v.label ~= '首字母' then texts[#texts+1] = v.text end
     end
     -- Respect protected expressions and leave ordinary typing alone.
@@ -100,10 +100,10 @@ local function spaced(raw, cuts, n)
   return table.concat(syllables, ' ')
 end
 
-local function mixed_menu(input, ctx, raw)
+local function mixed_menu(input, ctx, raw, lexicon)
   local completed = ctx:get_property('mafu_confirm') or ''
   if completed ~= '' then
-    local c = Candidate('mafu_confirm', 0, #raw, completed, '  Enter 整句  Tab 分段')
+    local c = Candidate('mafu_confirm', 0, #raw, completed, '  Enter 整句  '..lexicon.names.split..' 分段')
     c.preedit = completed
     yield(c)
     return
@@ -127,10 +127,13 @@ local function mixed_menu(input, ctx, raw)
       if c.start ~= 0 or c._end ~= #raw or c.type == 'reverse_lookup' or c.type == 'punct' then break end
       source = hint ~= '' and hint or c.text
       length = han_length(source)
+      -- Literal codes such as ABCD are atomic even though their display
+      -- length is four. Never infer pinyin cuts inside an English code.
+      if not length and lexicon.words[source] then length = 1 end
       if not length then break end
       if length == 1 then
-        choices = ranked_rewrites(source, nil, history ~= '')
-        if history == '' and #choices == 0 then break end
+        choices = ranked_rewrites(lexicon, source, nil, history ~= '')
+        if history == '' and #choices == 0 and not source:match('^[A-Z]+$') then break end
       end
     end
     if c.start == 0 and c._end == #raw then
@@ -148,7 +151,7 @@ local function mixed_menu(input, ctx, raw)
       yield(c)
     end
   end
-  if length and (length > 1 or history ~= '' or #choices > 0) then
+  if length and (length > 1 or history ~= '' or #choices > 0 or source:match('^[A-Z]+$')) then
     cuts = cuts or {}
     cuts[length] = #raw
     for _, c in ipairs(pool) do
@@ -181,18 +184,29 @@ local function mixed_menu(input, ctx, raw)
     if not prefix and length > 1 and cuts[1] then prefix = 1 end
     local word = prefix and unicode_prefix(source, prefix)
     emit(source, length, 'mafu_whole', history ~= '' and '正常输入' or '正常整句')
-    if prefix then
-      emit(word, prefix, 'mafu_prefix_' .. prefix, '正常短词')
-    else
-      -- Last syllable, or no safe prefix boundary: take a second original.
-      for _, c in ipairs(pool) do
-        if count == 2 then break end
-        if c._end == #raw then native(c) end
+    local function offer_second()
+      if prefix then
+        emit(word, prefix, 'mafu_prefix_' .. prefix, '正常短词')
+      elseif source:match('^[A-Z]+$') then
+        emit(raw:lower(), length, 'mafu_original', '正常输入')
       end
     end
-    if count == 2 then
-      for _, row in ipairs(choices or ranked_rewrites(source, word, false)) do
-        if count >= 6 then break end
+    local normal = lexicon.normal
+    if normal > 1 then
+      offer_second()
+      -- Preserve native order for extra original slots. Reading a candidate
+      -- here also marks it seen when the rest of the page streams below.
+      for _, c in ipairs(pool) do
+        if count >= normal then break end
+        native(c)
+      end
+    end
+    if normal < 6 then
+      -- Literal input may have fewer originals than requested. The rewrite
+      -- quota is still a ceiling, not a requirement to fill the entire menu.
+      local limit = count + 6 - normal
+      for _, row in ipairs(choices or ranked_rewrites(lexicon, source, word, false)) do
+        if count >= limit then break end
         if row.partial then
           local kind = prefix and 'mafu_split_' .. prefix or 'mafu_last'
           emit(row.text, prefix or length, kind, '分段替写')
@@ -203,6 +217,7 @@ local function mixed_menu(input, ctx, raw)
         end
       end
     end
+    if normal == 1 then offer_second() end
     -- Keep additional normal segment boundaries accessible on later pages.
     for n = 1, math.min(length-1, 12) do
       if cuts[n] then emit(unicode_prefix(source, n), n, 'mafu_prefix_' .. n, '正常短词') end
@@ -265,24 +280,41 @@ local function take_choice(env, ctx, app, code)
   if not c then return f and accepted or noop end
   local raw = ctx.input
   local rest = raw:sub(c._end + 1):gsub("^'+", '')
-  if not f and rest == '' then return noop end  -- ordinary whole-sentence path
   local first = seg:get_candidate_at(0)
+  if not first then return noop end
+  local cut = tonumber(c.type:match('^mafu_prefix_(%d+)$') or c.type:match('^mafu_split_(%d+)$'))
+  local source = cut and unicode_prefix(first.text, cut) or first.text
+  local presets = supported(app) and profile(ctx).presets
+  local pieces
+  if presets and presets[source] and (c.type == 'mafu_rewrite' or c.type == 'mafu_rest' or
+        c.type == 'mafu_last' or c.type:match('^mafu_split_')) then
+    pieces = presets[source][c.text]
+  end
+  if not f and rest == '' and not pieces then
+    if raw:match('^[A-Z]+$') and first.type == 'mafu_whole' then
+      -- The stock uppercase recognizer would append the selection digit.
+      local text = c.text
+      ctx:clear()
+      env.engine:commit_text(text)
+      return accepted
+    end
+    return noop
+  end
+  pieces = pieces or {c.text}
+  local total = (f and #f.chosen or 0) + #pieces + (rest ~= '' and 1 or 0)
+  if total > 48 then return accepted end
   if not f then
-    if not first or first.type ~= 'mafu_whole' then return noop end
+    if first.type ~= 'mafu_whole' then return noop end
     f = { app=app, chosen={}, history={} }
     env.flow = f
   end
-  if #f.chosen >= 31 and rest ~= '' then return accepted end
-  local n = #f.chosen + 1
-  f.history[n] = {raw=raw, hint=ctx:get_property('mafu_tail')}
-  f.chosen[n] = c.text
+  -- One selection is one undo operation, even if it contains many pieces.
+  f.history[#f.history+1] = {raw=raw, hint=ctx:get_property('mafu_tail'), before=#f.chosen}
+  for _, text in ipairs(pieces) do f.chosen[#f.chosen+1] = text end
   local suffix
-  if rest ~= '' then
-    local cut = tonumber(c.type:match('^mafu_prefix_(%d+)$') or c.type:match('^mafu_split_(%d+)$'))
-    if cut and first then
-      local p = utf8.offset(first.text, cut+1)
-      if p then suffix = first.text:sub(p) end
-    end
+  if rest ~= '' and cut then
+    local p = utf8.offset(first.text, cut+1)
+    if p then suffix = first.text:sub(p) end
   end
   display_choice(env, ctx, rest ~= '' and rest or nil, suffix)
   return accepted
@@ -304,41 +336,42 @@ local function is_return(code)
   return code == 0xff0d or code == 0xff8d
 end
 
-local function pending_key(env, ctx, code)
+local function pending_key(env, ctx, code, action, keys)
   local f = env.flow
-  if is_return(code) then
+  if action == keys.send then
     if f.phase == 'sent' then
       f.phase, f.index, f.time = 'ready', f.index + 1, os.time()
       env.report('ready', f.index, #f.chosen, f.chosen[f.index])
     end
     return noop
   end
-  if code == 32 then
+  if action == keys.next then
     if f.phase == 'ready' then submit_piece(env) end
     return accepted
   end
+  if code == 32 then return accepted end
   stop_flow(env, ctx)
   return noop
 end
 
-local function confirm_key(env, ctx, code)
+local function confirm_key(env, ctx, code, action, keys)
   local f = env.flow
-  if code == 0xff09 then
+  if action == keys.split then
     f.phase, f.index, f.history = 'sent', 1, nil
     clear_draft(ctx)
     ctx:clear()
     submit_piece(env)
     return accepted
   end
-  if is_return(code) or (code >= 32 and code <= 126) then
+  if action == keys.next and action ~= keys.commit then return accepted end
+  if action == keys.send or action == keys.commit or (code > 32 and code <= 126) then
     local whole = table.concat(f.chosen)
     stop_flow(env, ctx)
     ctx:clear()
     env.engine:commit_text(whole)
-    -- kRejected passes the user's actual Return through. Space is a
-    -- commit-only alternative on clients with asynchronous text updates.
-    if is_return(code) then return rejected end
-    if code == 32 then return accepted end
+    -- Only the real Return key is passed on. Commit never simulates a key.
+    if action == keys.send then return rejected end
+    if action == keys.commit then return accepted end
     return noop  -- keep typing after the confirmed phrase
   end
   return accepted
@@ -351,23 +384,28 @@ local function process_segments(key, env, app)
   if code >= 0xffb0 and code <= 0xffb9 then code = code - 0xffb0 + 48 end
   local modified = mask ~= 0 and mask ~= 2 and mask ~= 16 and mask ~= 18
   if f then
+    local keys, action = profile(ctx).keys, key_id(code, mask)
+    -- Modifier key-down events arrive before a Ctrl/Shift/Alt binding.
+    if code >= 0xffe1 and code <= 0xffee then return noop end
     local draft = f.phase == 'pick' or f.phase == 'confirm'
     local age = os.difftime(os.time(), f.time)
-    if not enabled or f.app ~= app or code == 0xff1b or modified or age >= 60 or age < 0 or
+    local binding = action == keys.undo or action == keys.commit or action == keys.split or action == keys.next
+    if not enabled or f.app ~= app or action == keys.cancel or (modified and not binding) or age >= 60 or age < 0 or
        (not draft and ctx:is_composing()) then
       stop_flow(env, ctx)
       if draft then ctx:clear() end
-      if code == 0xff1b and f.app == app then return accepted end
+      if action == keys.cancel and f.app == app then return accepted end
       return noop
     end
-    if not draft then return pending_key(env, ctx, code) end
-    if code == 0xff08 then
+    if not draft then return pending_key(env, ctx, code, action, keys) end
+    if action == keys.undo then
       local prev = table.remove(f.history)
-      table.remove(f.chosen)
+      while #f.chosen > prev.before do table.remove(f.chosen) end
       display_choice(env, ctx, prev.raw, prev.hint)
       return accepted
     end
-    if f.phase == 'confirm' then return confirm_key(env, ctx, code) end
+    if f.phase == 'confirm' then return confirm_key(env, ctx, code, action, keys) end
+    if code == 0xff08 or code == 0xff1b or modified then return accepted end
     if is_return(code) or code == 0xff09 then return accepted end
     if code == 48 or (code > 48 + env.page_size and code <= 57) then return accepted end
     if (code >= 97 and code <= 122) or code == 39 then
@@ -381,7 +419,8 @@ local function process_segments(key, env, app)
       return accepted
     end
   end
-  if not enabled or modified or not ctx:is_composing() then return noop end
+  if modified or not ctx:is_composing() then return noop end
+  if not enabled and not (ctx.input:match('^[A-Z]+$') and profile(ctx).words[ctx.input]) then return noop end
   if code == 32 or (code >= 49 and code <= 48 + env.page_size) then return take_choice(env, ctx, app, code) end
   if f and code ~= 0xff52 and code ~= 0xff54 and code ~= 0xff55 and code ~= 0xff56 and
       code ~= 45 and code ~= 61 then

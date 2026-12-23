@@ -1,0 +1,238 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Matou
+{
+    // The tray owns this form. Only opening Settings creates a browser.
+    // The document, styles, script and logo all come from this assembly.
+    internal sealed class SettingsForm : Form
+    {
+        const string Address = "https://matou.invalid/settings";
+        const string LogoAddress = "https://matou.invalid/logo.png";
+        readonly WebView2 browser = new WebView2();
+        readonly Label status = new Label();
+        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024, RecursionLimit = 24 };
+        readonly ProfileStore store;
+        readonly Action changed;
+        readonly string cache;
+        bool dirty, loaded;
+
+        internal SettingsForm(Action changed) : this(changed, new ProfileStore(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatouInput", "WebView2")) { }
+
+        // Tests supply both directories so even WebView2 never touches a live user's profile.
+        internal SettingsForm(Action changed, ProfileStore store, string cache)
+        {
+            this.store = store;
+            this.changed = changed;
+            this.cache = cache;
+            Text = "马头输入法 · 设置";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            BackColor = Color.FromArgb(4, 20, 30);
+            ForeColor = Color.FromArgb(240, 225, 198);
+            StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.None;
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero))
+            {
+                float scale = g.DpiX / 96f;
+                int w = Math.Min(work.Width, (int)(1030 * scale));
+                int h = Math.Min(work.Height, (int)(818 * scale));
+                MinimumSize = new Size(Math.Min(w, 420), Math.Min(h, 360));
+                Size = new Size(w, h);
+            }
+            status.Dock = browser.Dock = DockStyle.Fill;
+            status.TextAlign = ContentAlignment.MiddleCenter;
+            status.Text = "正在加载设置…";
+            browser.DefaultBackgroundColor = BackColor;
+            browser.AllowExternalDrop = false;
+            Controls.Add(browser);
+            Controls.Add(status);
+            status.BringToFront();
+        }
+
+        static byte[] Resource(string name)
+        {
+            using (var input = typeof(SettingsForm).Assembly.GetManifestResourceStream(name))
+            using (var output = new MemoryStream())
+            {
+                if (input == null) throw new FileNotFoundException("安装包缺少设置资源。", name);
+                input.CopyTo(output);
+                return output.ToArray();
+            }
+        }
+
+        static byte[] Page()
+        {
+            string css = Encoding.UTF8.GetString(Resource("Settings.css")).Replace("__HORSE_LOGO__", LogoAddress);
+            string html = Encoding.UTF8.GetString(Resource("Settings.html"))
+                .Replace("/*SETTINGS_CSS*/", css)
+                .Replace("/*SETTINGS_JS*/", Encoding.UTF8.GetString(Resource("Settings.js")));
+            return Encoding.UTF8.GetBytes(html);
+        }
+
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            try
+            {
+                var env = await CoreWebView2Environment.CreateAsync(null, cache);
+                if (IsDisposed) return;
+                await browser.EnsureCoreWebView2Async(env);
+                if (IsDisposed) return;
+                var web = browser.CoreWebView2;
+                var prefs = web.Settings;
+                prefs.AreHostObjectsAllowed = prefs.AreDevToolsEnabled = prefs.IsStatusBarEnabled = false;
+                prefs.IsPasswordAutosaveEnabled = prefs.IsGeneralAutofillEnabled = false;
+                prefs.AreBrowserAcceleratorKeysEnabled = prefs.IsSwipeNavigationEnabled = false;
+                prefs.AreDefaultContextMenusEnabled = prefs.AreDefaultScriptDialogsEnabled = false;
+                // No HTTP server, filesystem origin or DOM access to the native host.
+                // Intercept every request, including subresources, before network I/O.
+                var page = Page();
+                var logo = Resource("ShyHorse.png");
+                web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                web.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs args) {
+                    bool document = args.Request.Uri == Address && args.Request.Method == "GET" &&
+                                    args.ResourceContext == CoreWebView2WebResourceContext.Document;
+                    bool image = args.Request.Uri == LogoAddress && args.Request.Method == "GET" &&
+                                 args.ResourceContext == CoreWebView2WebResourceContext.Image;
+                    if (document || image)
+                    {
+                        var stream = new MemoryStream(image ? logo : page, false);
+                        string mime = image ? "image/png" : "text/html; charset=utf-8";
+                        args.Response = env.CreateWebResourceResponse(stream, 200, "OK",
+                            "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    }
+                    else args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", "");
+                };
+                web.NavigationStarting += (s,a) => a.Cancel = a.Uri != Address || loaded;
+                web.NewWindowRequested += (s,a) => a.Handled = true;
+                web.DownloadStarting += (s,a) => a.Cancel = true;
+                web.PermissionRequested += (s,a) => a.State = CoreWebView2PermissionState.Deny;
+                web.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args) {
+                    if (!args.IsSuccess && !loaded) Fail("设置页面未能载入，请关闭后重试。");
+                };
+                web.WebMessageReceived += MessageReceived;
+                web.Navigate(Address);
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                Fail("请安装 Microsoft Edge WebView2 运行时，再打开设置。");
+            }
+            catch (Exception ex) { Fail("无法加载设置。\r\n" + ex.Message); }
+        }
+
+        void Fail(string message)
+        {
+            if (IsDisposed) return;
+            status.Text = message;
+            status.Visible = true;
+            status.BringToFront();
+        }
+
+        internal void SyncGeneral(bool[] values)
+        {
+            if (loaded && !IsDisposed) Reply(new { type = "general", general = values });
+        }
+
+        // Use typed messages for operations, and let ProfileStore validate the
+        // entire data model before either the JSON or Rime snapshot is replaced.
+        sealed class Request
+        {
+            public string type { get; set; }
+            public bool value { get; set; }
+            public object profile { get; set; }
+            public string id { get; set; }
+            public string raw { get; set; }
+            public string[] texts { get; set; }
+            public string[] labels { get; set; }
+            public int selected { get; set; }
+            public string phase { get; set; }
+            public int index { get; set; }
+            public int total { get; set; }
+            public string text { get; set; }
+            public string detail { get; set; }
+        }
+
+        void Reply(object response)
+        {
+            browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(response));
+        }
+
+        void MessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+        {
+            if (IsDisposed || args.Source != Address || browser.CoreWebView2.Source != Address) return;
+            Request request = null;
+            try
+            {
+                request = json.Deserialize<Request>(args.WebMessageAsJson);
+                if (request == null || (!loaded && request.type != "load")) return;
+                switch (request.type)
+                {
+                    case "load":
+                        if (loaded) return;
+                        Reply(new { type = "profile", profile = json.DeserializeObject(store.Load()),
+                                    glyphs = json.DeserializeObject(store.Glyphs()) });
+                        loaded = true;
+                        status.Hide();
+                        browser.Focus();
+                        break;
+                    case "save":
+                        store.Save(json.Serialize(request.profile));
+                        dirty = false;
+                        Reply(new { type = "saved" });
+                        if (changed != null) changed();
+                        break;
+                    case "dirty": dirty = request.value; break;
+                    case "preview":
+                    case "sample":
+                    case "progress":
+                        var png = Render(request);
+                        Reply(new { type = "preview", id = request.id,
+                            image = "data:image/png;base64," + Convert.ToBase64String(png) });
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!loaded) Fail("无法读取个人词库，原文件已保留。\r\n" + ex.Message);
+                else if (request != null && (request.type == "preview" || request.type == "progress" || request.type == "sample"))
+                    Reply(new { type = "preview", id = request.id, image = "" });
+                else Reply(new { type = "error", message = ex.Message });
+            }
+        }
+
+        static byte[] Render(Request r)
+        {
+            if (r.type == "sample") return CandidatePreview.RenderSample();
+            if (r.type == "progress")
+            {
+                string packet = string.Join("\t", "P", r.phase, r.index.ToString(), r.total.ToString(), r.text, r.detail);
+                if (SegmentProgress.Parse(packet) == null) throw new InvalidDataException("无效分段。");
+                return CandidatePreview.RenderProgress(packet);
+            }
+            if (r.raw == null || r.raw.Length > 512 || r.texts == null || r.texts.Length > 6 ||
+                r.labels == null || r.labels.Length != r.texts.Length || r.selected < 0 || r.selected >= r.texts.Length ||
+                Array.Exists(r.texts, t => t == null || t.Length > 512) ||
+                Array.Exists(r.labels, l => l == null || l.Length > 32))
+                throw new InvalidDataException("无效候选。");
+            return CandidatePreview.Render(r.raw, r.texts, r.labels, r.selected);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (dirty && e.CloseReason == CloseReason.UserClosing &&
+                MessageBox.Show(this, "有未保存的修改，确定放弃并关闭设置吗？", Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                e.Cancel = true;
+            base.OnFormClosing(e);
+        }
+    }
+}

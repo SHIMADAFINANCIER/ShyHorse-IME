@@ -10,6 +10,55 @@ using System.Windows.Forms;
 
 namespace Matou
 {
+    // Browser previews use the same bitmaps as the native popup, without
+    // creating any window, opening a pipe or sending input to the game.
+    internal static class CandidatePreview
+    {
+        internal static CandidateOptions Options = new CandidateOptions();
+
+        static string Kind(string label)
+        {
+            switch (label)
+            {
+                case "W": case "正常整句": case "正常输入": return "W";
+                case "P": case "正常短词": return "P";
+                case "F": case "整句替写": return "F";
+                case "S": case "分段替写": return "S";
+                case "R": case "余段替写": return "R";
+                default: return "N";
+            }
+        }
+
+        static byte[] Encode(Bitmap image)
+        {
+            using (image)
+            using (var stream = new MemoryStream())
+            {
+                image.Save(stream, ImageFormat.Png);
+                return stream.ToArray();
+            }
+        }
+
+        internal static byte[] Render(string raw, string[] texts, string[] labels, int selected)
+        {
+            var rows = new CandidateRow[texts.Length];
+            for (int i = 0; i < rows.Length; ++i) rows[i] = new CandidateRow(Kind(labels[i]), texts[i], "");
+            return Encode(GameCandidateWindow.Preview(1920, 1080, selected, new CandidateMenu(raw, rows), Options));
+        }
+
+        internal static byte[] RenderSample()
+        {
+            return Encode(GameCandidateWindow.Preview(1920, 1080, 0, PanelContext.SampleFor(Options.NormalCount), Options));
+        }
+
+        internal static byte[] RenderProgress(string packet)
+        {
+            var state = SegmentProgress.Parse(packet);
+            if (state == null) throw new InvalidDataException("无效的分段预览。");
+            return Encode(GameCandidateWindow.PreviewProgress(1920, 1080, PanelContext.Readout(state, Options), Options));
+        }
+    }
+
     // Bare, nonactivating popup: never invoke Form.Show, set the active window,
     // or route the game's keyboard through a Forms focus manager.
     internal sealed class GameCandidateWindow : NativeWindow, IDisposable
@@ -24,7 +73,8 @@ namespace Matou
         private static readonly Color Paper = Color.FromArgb(238, 232, 215);
         private static readonly Color Muted = Color.FromArgb(187, 197, 194);
         private static readonly Color Cyan = Color.FromArgb(8, 200, 203);
-        internal const string ConfirmActions = "Enter 整句       Tab 分段";
+        internal CandidateOptions Options = new CandidateOptions();
+        private CandidateOptions lastOptions;
         private Bitmap frame;
         private CandidateMenu lastMenu;
         private string[] lastProgress;
@@ -155,10 +205,10 @@ namespace Matou
             }
             int h;
             using (var g = Graphics.FromHwnd(Handle)) h = RowHeight(gameBounds.Width, gameBounds.Height, g.DpiY);
-            if (frame != null && lastBounds == gameBounds && selected == lastIndex &&
+            if (frame != null && Options == lastOptions && lastBounds == gameBounds && selected == lastIndex &&
                 h == lastHeight && Unchanged(menu, progress)) return;
-            Bitmap next = progress != null ? RenderProgress(gameBounds.Width, h, progress)
-                                           : Render(gameBounds.Width, h, selected, menu);
+            Bitmap next = progress != null ? RenderProgress(gameBounds.Width, h, progress, Options)
+                                           : Render(gameBounds.Width, h, selected, menu, Options);
             Forget();
             frame = next;
             if (menu != null) lastMenu = new CandidateMenu(menu.Spelling, (CandidateRow[])menu.Rows.Clone());
@@ -166,26 +216,8 @@ namespace Matou
             lastIndex = selected;
             lastBounds = gameBounds;
             lastHeight = h;
-
-            // Keep the lower-left chat area clear and anchor the first row so
-            // that shorter menus do not jump down as the syllables change.
-            int x = gameBounds.Left + Math.Min(gameBounds.Width - frame.Width, gameBounds.Width / 38);
-            int y = gameBounds.Top + Math.Max(0, gameBounds.Height * 63 / 100 - h * 17 / 2);
-            if (progress != null)
-            {
-                // Anchor the readout directly above the candidate list. Keep it
-                // in the same place when the list closes for confirmation.
-                int top = y - frame.Height - h / 3;
-                if (top < gameBounds.Top + 6)
-                {
-                    top = gameBounds.Top + 6;
-                    x = Math.Max(gameBounds.Left, gameBounds.Right - frame.Width - h / 2);
-                    if (x < gameBounds.Left + gameBounds.Width / 38 + Math.Max(180, gameBounds.Width * 2 / 5))
-                        top = gameBounds.Bottom - frame.Height - 6;
-                }
-                y = top;
-            }
-            var target = new Rectangle(x, y, frame.Width, frame.Height);
+            lastOptions = Options;
+            var target = Place(gameBounds, frame.Size, h, progress != null, Options);
             using (var shape = Corners(0, target.Width, target.Height, h))
             using (var mask = new Region(shape))
             using (var dc = Graphics.FromHwnd(Handle))
@@ -193,11 +225,30 @@ namespace Matou
                 IntPtr region = mask.GetHrgn(dc);
                 if (SetWindowRgn(Handle, region, false) == 0) DeleteObject(region);
             }
-            Displayed = SetWindowPos(Handle, new IntPtr(-1), x, y, target.Width, target.Height,
+            Displayed = SetWindowPos(Handle, new IntPtr(-1), target.X, target.Y, target.Width, target.Height,
                 0x0010 | 0x0040 | 0x0200); // NOACTIVATE | SHOWWINDOW | NOOWNERZORDER
             if (Displayed) InvalidateRect(Handle, IntPtr.Zero, false);
             else Forget();
         }
+
+        // Percentages describe travel within the game client, not the desktop.
+        // Reserve a six-row menu even as typing narrows the current page. The
+        // progress and candidate windows can be notified in either order.
+        internal static Rectangle Place(Rectangle bounds, Size image, int h, bool progress, CandidateOptions options)
+        {
+            int gap = h / 3;
+            int fullHeight = h * 5 / 4 + 2 * (h / 8) + 6 * h + gap;
+            int x = (bounds.Width - image.Width) * options.X / 100;
+            int y = (bounds.Height - fullHeight) * options.Y / 100;
+            int above = 6 * h + gap;
+            // Leave room for a possible seventh row from an older IME session.
+            int below = y + fullHeight + h + gap;
+            if (y < above && below + 6 * h > bounds.Height) y = above;
+            if (progress) y = y >= above ? y - above : below;
+            y = Math.Max(0, Math.Min(bounds.Height - image.Height, y));
+            return new Rectangle(bounds.Left + x, bounds.Top + y, image.Width, image.Height);
+        }
+
         private static GraphicsPath Corners(float inset, int w, int height, int h)
         {
             float cut = Math.Max(4, h * .22f), r = w - inset, b = height - inset;
@@ -239,16 +290,17 @@ namespace Matou
         private const TextFormatFlags Format = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
-        internal static Bitmap Preview(int screenWidth, int screenHeight, int selected, CandidateMenu menu)
+        internal static Bitmap Preview(int screenWidth, int screenHeight, int selected, CandidateMenu menu,
+            CandidateOptions options = null)
         {
             if (menu == null || menu.Rows.Length == 0 || menu.Rows.Length > LegacyLimit) return new Bitmap(1, 1);
-            return Render(screenWidth, RowHeight(screenWidth, screenHeight, 96f), selected, menu);
+            return Render(screenWidth, RowHeight(screenWidth, screenHeight, 96f), selected, menu, options ?? new CandidateOptions());
         }
 
-        internal static Bitmap PreviewProgress(int screenWidth, int screenHeight, string[] rows)
+        internal static Bitmap PreviewProgress(int screenWidth, int screenHeight, string[] rows, CandidateOptions options = null)
         {
             if (rows == null || rows.Length != 4) return new Bitmap(1, 1);
-            return RenderProgress(screenWidth, RowHeight(screenWidth, screenHeight, 96f), rows);
+            return RenderProgress(screenWidth, RowHeight(screenWidth, screenHeight, 96f), rows, options ?? new CandidateOptions());
         }
 
         private static Font Face(int h, double scale, bool bold)
@@ -320,12 +372,12 @@ namespace Matou
             }
         }
 
-        private static Bitmap RenderProgress(int screenWidth, int h, string[] rows)
+        private static Bitmap RenderProgress(int screenWidth, int h, string[] rows, CandidateOptions options)
         {
             int width = Math.Min(screenWidth - 12, h * 11);
             int pad = h * 2 / 5, header = h * 5 / 4, footer = h * 5, height = h * 6;
             int length = width - 2 * pad;
-            bool confirm = rows[2] == ConfirmActions;
+            bool confirm = rows[2] == options.ConfirmActions;
             var image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(image))
             using (var main = Face(h, .58, true))
@@ -337,18 +389,22 @@ namespace Matou
                 if (confirm)
                 {
                     Write(g, rows[1], main, new Rectangle(pad, header, length, h), Paper, TextFormatFlags.HorizontalCenter);
-                    string[] keys = { "Tab", "空格", "Enter" };
+                    string[] keys = { options.Keys[2], options.Keys[1], options.Keys[0] };
                     string[] actions = { "分段上屏", "整句上屏", "整句上屏并回车" };
+                    int keyWidth = h * 8 / 5;
+                    foreach (string label in keys) keyWidth = Math.Max(keyWidth, Measure(g, label, hint) + h / 3);
+                    keyWidth = Math.Min(keyWidth, length / 2);
                     using (var fill = new SolidBrush(Color.FromArgb(12,38,50)))
                     for (int i = 0; i < keys.Length; i++)
                     {
                         int y = header + h + i * h * 9 / 10;
                         var rect = new Rectangle(pad, y, length, h * 4 / 5);
                         if (i == 0) Selection(g, rect, h); else g.FillRectangle(fill, rect);
-                        var key = new Rectangle(pad + h / 4, y + h / 10, h * 8 / 5, rect.Height - h / 5);
+                        var key = new Rectangle(pad + h / 4, y + h / 10, keyWidth, rect.Height - h / 5);
                         g.DrawRectangle(line, key);
                         Write(g, keys[i], hint, key, Gold, TextFormatFlags.HorizontalCenter);
-                        Write(g, actions[i], text, new Rectangle(pad + h * 2, y, length - h * 2, rect.Height), Paper);
+                        int start = key.Right + h / 4;
+                        Write(g, actions[i], text, new Rectangle(start, y, rect.Right - start, rect.Height), Paper);
                     }
                 }
                 else
@@ -421,7 +477,7 @@ namespace Matou
             return row.Kind == "S" || row.Kind == "F" || row.Kind == "R";
         }
 
-        private static Bitmap Render(int screenWidth, int h, int selected, CandidateMenu menu)
+        private static Bitmap Render(int screenWidth, int h, int selected, CandidateMenu menu, CandidateOptions options)
         {
             CandidateRow[] rows = menu.Rows;
             // R consumes the rest of a draft. On the last syllable there
@@ -431,8 +487,8 @@ namespace Matou
             int pad = h * 2 / 5, left = h * 7 / 5, header = h * 5 / 4;
             int limit = Math.Min(Math.Max(150, screenWidth - 18), Math.Max(180, Math.Min(screenWidth * 2 / 5, h * 17)));
             string original = null, prefix = null;
-            // The ranked rewrites form a single block regardless of how many
-            // times they alternate between a word and a complete sentence.
+            // Trust the actual first rewrite, including when fewer normal
+            // candidates are available or ordinary rows fill unused slots.
             int split = Array.FindIndex(rows, IsRewrite);
             var heading = string.IsNullOrEmpty(menu.Spelling) ? "马头输入法" : menu.Spelling;
             using (var font = Face(h, .54, false))
@@ -451,7 +507,8 @@ namespace Matou
                         CandidateRow row = rows[i];
                         if (row.Kind == "W" && original == null) original = row.Text;
                         if (row.Kind == "P" && prefix == null) prefix = row.Text;
-                        int extra = Measure(measure, Label(row.Kind, continuing), hint) + Measure(measure, row.Tail, hint);
+                        int extra = Measure(measure, Label(row.Kind, continuing), hint);
+                        if (options.General[3]) extra += Measure(measure, row.Tail, hint);
                         width = Math.Max(width, left + h + Measure(measure, row.Text, active) + extra);
                     }
                 }
@@ -494,10 +551,10 @@ namespace Matou
                         Font face = current ? active : font;
                         int length = Measure(g, row.Text, face);
                         string baseline = segment ? prefix : original;
-                        WriteChoice(g, row.Text, rewrite ? baseline ?? "" : null, face,
+                        WriteChoice(g, row.Text, rewrite && options.General[2] ? baseline ?? "" : null, face,
                             new Rectangle(left, y, end - left, h), current ? Color.FromArgb(255,244,223) : Paper, length);
                         int tail = left + length + h / 4;
-                        if (end - tail >= h)
+                        if (options.General[3] && end - tail >= h)
                             Write(g, row.Tail, hint, new Rectangle(tail, y, end - tail, h), Color.FromArgb(145,165,170));
                     }
                 }

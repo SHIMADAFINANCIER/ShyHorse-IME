@@ -25,7 +25,8 @@ namespace Matou
     {
         // V, selected, spelling, then up to six (kind, text, remaining spelling)
         // triples. Empty tails are meaningful, including the last field.
-        const int MaxRows = 6, MaxSpelling = 512, MaxText = 1536;
+        internal const int MaxRows = 6;
+        const int MaxSpelling = 512, MaxText = 1536;
         internal const int MaxBytes = 3 * (MaxSpelling + MaxRows * (MaxText + MaxSpelling)) + 64;
         static readonly Regex UnsafeText = new Regex(@"[\p{Cc}\u2028\u2029]");
         internal readonly string Spelling;
@@ -95,7 +96,7 @@ namespace Matou
             var match = Packet.Match(line);
             if (!match.Success) return null;
             var value = new SegmentProgress(match.Groups);
-            if (value.Index > value.Total || value.Total > 32) return null;
+            if (value.Index > value.Total || value.Total > 48) return null;
             // While picking, the final number of pieces isn't known yet.
             if (value.Phase == "pick" && value.Total != value.Index + 1) return null;
             if (value.Phase == "confirm" && value.Index != value.Total) return null;

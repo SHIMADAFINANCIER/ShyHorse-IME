@@ -12,7 +12,7 @@ $channel = [Guid]::NewGuid().ToString('N')
 $utf8 = [Text.UTF8Encoding]::new($false)
 New-Item -Path $user -ItemType Directory -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $weasel 'rime.dll') -Destination $work
-& (Join-Path $root 'tools\ExportRime.ps1') -Destination $user
+& (Join-Path $root 'tools\ExportRime.ps1') -Destination $user -LegacyFixtures
 $patch = "patch:`n  schema_list:`n    - schema: mafu`n"
 [IO.File]::WriteAllText((Join-Path $user 'default.custom.yaml'), $patch, $utf8)
 $filter = Join-Path $user 'lua\mafu_filter.lua'
@@ -30,4 +30,14 @@ try {
         & $test $shared $user $channel $mode
         if ($LASTEXITCODE) { throw "GamePipeTest ($mode) failed with code $LASTEXITCODE." }
     }
+    # Exercise the shipping dictionary in a fresh, isolated Rime directory.
+    $liveLayout = Join-Path $work 'profile-layout'
+    New-Item -ItemType Directory -Path $liveLayout | Out-Null
+    & (Join-Path $root 'tools\ExportRime.ps1') -Destination $liveLayout
+    [IO.File]::WriteAllText((Join-Path $liveLayout 'default.custom.yaml'), $patch, $utf8)
+    $profileFilter = Join-Path $liveLayout 'lua\mafu_filter.lua'
+    $data = [IO.File]::ReadAllText($profileFilter).Replace('__MATOU_PIPE_KEY__',$channel)
+    [IO.File]::WriteAllText($profileFilter, $data, $utf8)
+    & $test $shared $liveLayout $channel 'profile'
+    if ($LASTEXITCODE) { throw "GamePipeTest (profile) failed with code $LASTEXITCODE." }
 } finally { Pop-Location }

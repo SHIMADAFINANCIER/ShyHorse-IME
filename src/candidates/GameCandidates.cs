@@ -16,7 +16,7 @@ using System.Windows.Forms;
 namespace Matou
 {
     // No keyboard hook. The IME supplies menu and progress snapshots.
-    // The tray utility only checks foreground identity and bounds.
+    // The tray utility checks foreground identity and bounds before displaying them.
     internal static class GameCandidates
     {
         internal static readonly string Release = ReleaseNumber();
@@ -35,8 +35,8 @@ namespace Matou
 
         static string ReadChannel()
         {
-            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Rime", "mafu-installed.json");
+            string path = Path.Combine(ProfileStore.RimeDirectory, "mafu-installed.json");
+            if (!File.Exists(path)) return null;
             var data = new JavaScriptSerializer { MaxJsonLength=16384, RecursionLimit=4 }
                 .Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
             return (string)data["channel"];
@@ -51,7 +51,7 @@ namespace Matou
             {
                 if (mode == "--check") return existing.WaitOne(1000) ? 0 : 3;
                 EventWaitHandle signal;
-                if (!EventWaitHandle.TryOpenExisting(Id(mode == "--stop" ? "stop" : "demo"), out signal)) return 3;
+                if (!EventWaitHandle.TryOpenExisting(Id(mode.Substring(2)), out signal)) return 3;
                 using (signal) signal.Set();
             }
             if (mode == "--stop")
@@ -74,20 +74,39 @@ namespace Matou
             string mode = args.Length == 0 ? "" : args[0];
             try
             {
+                if (mode == "--init-profile")
+                {
+                    if (args.Length != 2 || (args[1] != "recommended" && args[1] != "empty"))
+                    {
+                        Console.Error.WriteLine("--init-profile requires recommended or empty.");
+                        return 2;
+                    }
+                    new ProfileStore().Initialize(args[1] == "recommended");
+                    return 0;
+                }
+                if (args.Length > 1) return 2;
+                if (mode == "--remove-profile")
+                {
+                    new ProfileStore().Remove();
+                    return 0;
+                }
                 if (mode == "--stop" || mode == "--check") return Signal(mode);
-                if (mode != "" && mode != "--demo") return 2;
+                if (mode != "" && mode != "--demo" && mode != "--settings") return 2;
                 bool first;
                 using (var mutex = new Mutex(true, Id("active"), out first))
                 {
-                    if (!first) return mode == "--demo" ? Signal(mode) : 0;
+                    if (!first) return mode == "" ? 0 : Signal(mode);
                     try
                     {
                         Application.EnableVisualStyles();
                         Application.SetCompatibleTextRenderingDefault(false);
+                        string key = ReadChannel();
+                        if (key == null && mode != "--settings") throw new FileNotFoundException("未找到候选通道配置。");
                         using (var stop = new EventWaitHandle(false, EventResetMode.AutoReset, Id("stop")))
                         using (var demo = new EventWaitHandle(mode == "--demo", EventResetMode.AutoReset, Id("demo")))
+                        using (var settings = new EventWaitHandle(mode == "--settings", EventResetMode.AutoReset, Id("settings")))
                         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, Id("ready")))
-                        using (var app = new PanelContext(ReadChannel(), stop, demo))
+                        using (var app = new PanelContext(key, stop, demo, settings))
                         {
                             ready.Set();
                             try { Application.Run(app); }
@@ -98,11 +117,82 @@ namespace Matou
                 }
                 return 0;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                if (mode == "--demo") MessageBox.Show("候选窗未能启动，请重新运行马头输入法安装程序修复。", "马头输入法");
+                Console.Error.WriteLine(ex.Message);
+                if (mode == "--demo" || mode == "--settings")
+                    MessageBox.Show("启动马头输入法失败。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 5;
             }
+        }
+    }
+
+    // These values are read on the UI thread at startup and after a save.
+    // Never deserialize the dictionary in the pipe callback or on each keystroke.
+    internal sealed class CandidateOptions
+    {
+        internal const int DefaultNormalCount = 2;
+        internal int NormalCount = DefaultNormalCount;
+        internal readonly bool[] General = { true, true, true, true };
+        internal readonly string[] Keys = { "Enter", "空格", "Tab", "退格", "Esc", "空格" };
+        internal int X = 3, Y = 53;
+        internal string ConfirmActions { get { return Keys[0] + " 整句       " + Keys[2] + " 分段"; } }
+        internal string CancelHint { get { return Keys[3] + "撤销   " + Keys[4] + " 取消"; } }
+
+        static JavaScriptSerializer Serializer()
+        {
+            return new JavaScriptSerializer { MaxJsonLength = ProfileCodec.MaxBytes, RecursionLimit = 24 };
+        }
+
+        // Always merge a tray toggle with the most recently saved dictionary.
+        internal static void SaveSwitch(ProfileStore store, int index, bool value)
+        {
+            var serializer = Serializer();
+            var data = serializer.Deserialize<Dictionary<string, object>>(store.Load());
+            var flags = (System.Collections.IList)data["general"];
+            flags[index] = value;
+            store.Save(serializer.Serialize(data));
+        }
+
+        static int Percent(Dictionary<string,object> anchor, string key, int fallback)
+        {
+            object value;
+            if (!anchor.TryGetValue(key, out value)) return fallback;
+            double percent = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+            return (int)Math.Round(Math.Max(0, Math.Min(100, percent)));
+        }
+
+        internal static CandidateOptions Parse(string json)
+        {
+            var data = Serializer().Deserialize<Dictionary<string,object>>(json);
+            var options = new CandidateOptions();
+            object value;
+            if (data.TryGetValue("normalCount", out value) && value is int &&
+                (int)value >= 1 && (int)value <= CandidateMenu.MaxRows)
+                options.NormalCount = (int)value;
+            if (data.TryGetValue("general", out value) && value is System.Collections.IList)
+            {
+                var flags = (System.Collections.IList)value;
+                for (int i = 0; i < Math.Min(flags.Count, options.General.Length); ++i)
+                    if (flags[i] is bool) options.General[i] = (bool)flags[i];
+            }
+            if (data.TryGetValue("anchor", out value) && value is Dictionary<string,object>)
+            {
+                var at = (Dictionary<string,object>)value;
+                options.X = Percent(at, "x", options.X);
+                options.Y = Percent(at, "y", options.Y);
+            }
+            if (data.TryGetValue("keys", out value) && value is System.Collections.IList)
+            {
+                var keys = (System.Collections.IList)value;
+                for (int i = 0; i < Math.Min(keys.Count, options.Keys.Length); ++i)
+                {
+                    var name = keys[i] as string;
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    options.Keys[i] = name.Replace("Space", "空格").Replace("Backspace", "退格").Replace("Escape", "Esc");
+                }
+            }
+            return options;
         }
     }
 
@@ -185,6 +275,17 @@ namespace Matou
                         e.Graphics.DrawLines(pen, new[] { new Point(x - d + 2, mid), new Point(x - 1, mid + d / 2),
                             new Point(x + d - 1, mid - d / 2) });
                 }
+                else if (item.Name == "settings")
+                {
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        double angle = i * Math.PI / 4;
+                        float dx = (float)(Math.Cos(angle) * d), dy = (float)(Math.Sin(angle) * d);
+                        e.Graphics.DrawLine(pen, x + dx * .72f, mid + dy * .72f, x + dx, mid + dy);
+                    }
+                    e.Graphics.DrawEllipse(pen, x - d * .72f, mid - d * .72f, d * 1.44f, d * 1.44f);
+                    e.Graphics.DrawEllipse(pen, x - d * .24f, mid - d * .24f, d * .48f, d * .48f);
+                }
                 else if (item == e.ToolStrip.Items[e.ToolStrip.Items.Count - 1])
                 {
                     e.Graphics.DrawArc(pen, x - d, mid - d, 2 * d, 2 * d, -60, 300);
@@ -218,12 +319,15 @@ namespace Matou
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
-        readonly EventWaitHandle stop, demo;
+        readonly EventWaitHandle stop, demo, settings;
+        readonly ToolStripMenuItem enabled = new ToolStripMenuItem("显示对局候选") { CheckOnClick = true };
+        readonly ToolStripMenuItem segments = new ToolStripMenuItem("显示分段进度") { CheckOnClick = true };
+        SettingsForm settingsForm;
+        CandidateOptions options = new CandidateOptions();
         readonly object gate = new object();
         readonly Stopwatch menuAge = new Stopwatch(), progressAge = new Stopwatch();
         int progressLifetime;
-        bool queued, preview, paused, gameActive, menuChanged, progressChanged;
-        bool showProgress = true;
+        bool queued, preview, gameActive, menuChanged, progressChanged;
         SegmentProgress latestProgress;
         IntPtr checkedWindow;
         int checkedPid;
@@ -232,45 +336,139 @@ namespace Matou
         CandidateMenu latest;
         IntPtr target;
         Rectangle previewArea;
-        internal static readonly CandidateMenu Sample = new CandidateMenu("xia lu mei shan", new[] {
-            new CandidateRow("W", "下路没闪", ""),
-            new CandidateRow("P", "下路", "mei shan"),
-            new CandidateRow("F", "下路没⚡", ""),
-            new CandidateRow("S", "下鹿", "mei shan"),
-            new CandidateRow("F", "下鹿没闪", ""),
-            new CandidateRow("S", "夏路", "mei shan")
-        });
+        internal static readonly CandidateMenu Sample = SampleFor(CandidateOptions.DefaultNormalCount);
 
-        internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo)
+        // Share one preview with the tray and Settings. Only one rewrite is
+        // available; the remaining slots still display normal selections.
+        internal static CandidateMenu SampleFor(int normalCount)
+        {
+            const string original = "你家里人身体健康";
+            const string spelling = "ni jia li ren shen ti jian kang";
+            string[] syllables = spelling.Split(' ');
+            // Native 0.18.0 choices captured in the isolated game pipe test.
+            // Their remaining spelling can start inside a syllable ("ni ji").
+            var rows = new List<CandidateRow> {
+                new CandidateRow("W", original, ""),
+                new CandidateRow("P", "你家", "li ren shen ti jian kang"),
+                new CandidateRow("N", "你家里", "ren shen ti jian kang"),
+                new CandidateRow("N", "倪家", "li ren shen ti jian kang"),
+                new CandidateRow("N", "匿迹", "a li ren shen ti jian kang"),
+                new CandidateRow("N", "你既", "a li ren shen ti jian kang")
+            };
+            rows.RemoveRange(normalCount, rows.Count - normalCount);
+            if (normalCount < CandidateMenu.MaxRows) rows.Add(new CandidateRow("F", "你加里仁身体健康", ""));
+            foreach (int n in new[] { 2, 1, 3, 4 })
+            {
+                if (rows.Count == CandidateMenu.MaxRows) break;
+                string prefix = original.Substring(0, n);
+                if (!rows.Exists(row => row.Text == prefix))
+                    rows.Add(new CandidateRow("P", prefix, string.Join(" ", syllables, n, syllables.Length - n)));
+            }
+            return new CandidateMenu(spelling, rows.ToArray());
+        }
+
+        internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo, EventWaitHandle settings)
         {
             this.stop = stop;
             this.demo = demo;
+            this.settings = settings;
             // Create a dispatcher target without ever showing a blank form.
             var handle = dispatcher.Handle;
-            channel = new CandidatePipe(key, OnMenu, OnProgress);
-            channel.Start();
+            if (key != null)
+            {
+                channel = new CandidatePipe(key, OnMenu, OnProgress);
+                channel.Start();
+            }
+            ReloadOptions();
+            menu.Items.Add("设置…", null, delegate { OpenSettings(); }).Name = "settings";
             menu.Items.Add("预览候选窗", null, delegate { ShowDemo(); });
-            var enabled = new ToolStripMenuItem("显示对局候选") { Checked = true, CheckOnClick = true };
-            enabled.CheckedChanged += delegate {
-                paused = !enabled.Checked;
-                if (preview) HideAll();
-                else if (paused) HideMenu();
-            };
+            // Assigning Checked during a reload must never save the profile.
+            enabled.Click += delegate { SaveSwitch(0, enabled.Checked); };
             menu.Items.Add(enabled);
-            var segments = new ToolStripMenuItem("显示分段进度") { Checked = true, CheckOnClick = true };
-            segments.CheckedChanged += delegate {
-                showProgress = segments.Checked;
-                if (!showProgress) HideProgress();
-            };
+            segments.Click += delegate { SaveSwitch(1, segments.Checked); };
             menu.Items.Add(segments);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出候选窗", null, delegate { ExitThread(); });
+            menu.Items.Add("退出候选窗", null, delegate { RequestExit(); });
             TrayRenderer.Apply(menu, icon);
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · " + GameCandidates.Release, Visible=true };
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · " + GameCandidates.Release, Visible=key != null };
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
             clock.Start();
+        }
+
+        void ReloadOptions()
+        {
+            try { options = CandidateOptions.Parse(new ProfileStore().Load()); }
+            catch (Exception ex)
+            {
+                // A broken profile must not prevent opening Settings to repair it.
+                Trace.WriteLine(ex.Message);
+            }
+            enabled.Checked = options.General[0];
+            segments.Checked = options.General[1];
+            panel.Options = progress.Options = CandidatePreview.Options = options;
+            if (preview) ShowDemo();
+            else
+            {
+                if (!enabled.Checked) HideMenu();
+                if (!segments.Checked) HideProgress();
+            }
+        }
+
+        void SaveSwitch(int index, bool value)
+        {
+            try
+            {
+                CandidateOptions.SaveSwitch(new ProfileStore(), index, value);
+                ReloadOptions();
+                if (settingsForm != null && !settingsForm.IsDisposed)
+                    settingsForm.SyncGeneral((bool[])options.General.Clone());
+            }
+            catch (Exception ex)
+            {
+                enabled.Checked = options.General[0];
+                segments.Checked = options.General[1];
+                MessageBox.Show("无法保存候选窗设置。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void RequestExit()
+        {
+            // Let the editor's unsaved-changes prompt cancel an exit request.
+            if (settingsForm != null && !settingsForm.IsDisposed)
+            {
+                settingsForm.Close();
+                if (settingsForm != null && !settingsForm.IsDisposed) return;
+            }
+            ExitThread();
+        }
+
+        void OpenSettings()
+        {
+            try
+            {
+                if (settingsForm == null || settingsForm.IsDisposed)
+                {
+                    settingsForm = new SettingsForm(ReloadOptions);
+                    settingsForm.FormClosed += delegate {
+                        settingsForm = null;
+                        if (channel == null && !disposed) ExitThread();
+                    };
+                    settingsForm.Show();
+                }
+                else
+                {
+                    if (settingsForm.WindowState == FormWindowState.Minimized)
+                        settingsForm.WindowState = FormWindowState.Normal;
+                    settingsForm.Activate();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法打开设置。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (channel == null) ExitThread();
+            }
         }
 
         // Coalesce the latest state of each surface independently. For example,
@@ -321,8 +519,8 @@ namespace Matou
                 queued = menuChanged = progressChanged = false;
                 latest = null; latestProgress = null;
             }
-            bool renderMenu = updateMenu && !paused && selected >= 0 && page != null;
-            bool renderProgress = updateProgress && showProgress && state != null;
+            bool renderMenu = updateMenu && options.General[0] && selected >= 0 && page != null;
+            bool renderProgress = updateProgress && options.General[1] && state != null;
             // Confirmation replaces the menu. Don't wait for the subsequent
             // hide packet if these updates are dispatched on different ticks.
             if (updateProgress && state != null && state.Phase == "confirm")
@@ -353,7 +551,7 @@ namespace Matou
             {
                 progressLifetime = state.Phase == "done" ? 1500 : 60000;
                 progressAge.Restart();
-                progress.PresentProgress(area, Readout(state));
+                progress.PresentProgress(area, Readout(state, options));
             }
             else if (updateProgress) HideProgress();
             ResetTimerIfIdle();
@@ -387,23 +585,25 @@ namespace Matou
             return true;
         }
 
-        internal static string[] Readout(SegmentProgress state)
+        internal static string[] Readout(SegmentProgress state, CandidateOptions preferences = null)
         {
+            var config = preferences ?? new CandidateOptions();
             string position = "   " + state.Index + " / " + state.Total;
             switch (state.Phase)
             {
                 case "pick":
                     return new[] { "已选 " + state.Index + " 段", state.Detail,
-                        "剩余   " + state.Text, "退格撤销   Esc 取消" };
+                        config.General[3] ? "剩余   " + state.Text : "", config.CancelHint };
                 case "confirm":
                     return new[] { "待确认   " + state.Total + " 段", state.Text,
-                        GameCandidateWindow.ConfirmActions, "退格撤销   Esc 取消" };
+                        config.ConfirmActions, config.CancelHint };
                 case "sent":
                     return new[] { "已上屏" + position, "当前   " + state.Text,
-                        "下一段   " + state.Detail, "回车发送   Esc 取消" };
+                        "下一段   " + state.Detail, "回车发送   " + config.Keys[4] + " 取消" };
                 case "ready":
                     return new[] { "等待提取" + position, "下一段   " + state.Text,
-                        "剩余   " + (state.Total - state.Index + 1) + " 段", "打开聊天后按空格   Esc 取消" };
+                        "剩余   " + (state.Total - state.Index + 1) + " 段",
+                        "打开聊天后按" + config.Keys[5] + "   " + config.Keys[4] + " 取消" };
                 case "done":
                     return new[] { "已上屏" + position, "最后一段   " + state.Text,
                         "剩余   0 段", "按回车发送" };
@@ -423,7 +623,7 @@ namespace Matou
             preview = true;
             menuAge.Restart();
             previewArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            panel.Present(previewArea, 0, Sample);
+            panel.Present(previewArea, 0, SampleFor(options.NormalCount));
         }
         void HideMenu()
         {
@@ -450,16 +650,18 @@ namespace Matou
         }
         void Tick(object sender, EventArgs args)
         {
-            if (stop.WaitOne(0)) { ExitThread(); return; }
+            if (stop.WaitOne(0)) { RequestExit(); return; }
+            if (settings.WaitOne(0)) { OpenSettings(); return; }
             if (demo.WaitOne(0)) { ShowDemo(); return; }
             if (preview)
             {
                 if (menuAge.ElapsedMilliseconds >= 4000) HideAll();
-                else if (showProgress && menuAge.ElapsedMilliseconds >= 2000 && panel.Displayed)
+                else if (options.General[1] && menuAge.ElapsedMilliseconds >= 2000 && panel.Displayed)
                 {
                     panel.Dismiss();
-                    progress.PresentProgress(previewArea, new[] { "预览 · 待确认", "下路｜没闪",
-                        GameCandidateWindow.ConfirmActions, "退格撤销   Esc 取消" });
+                    string text = options.NormalCount < CandidateMenu.MaxRows ? "你加里仁｜身体健康" : "你家里人｜身体健康";
+                    progress.PresentProgress(previewArea, new[] { "预览 · 待确认", text,
+                        options.ConfirmActions, options.CancelHint });
                 }
                 return;
             }
@@ -475,7 +677,8 @@ namespace Matou
             {
                 disposed = true;
                 clock.Stop(); clock.Dispose();
-                channel.Dispose();
+                if (channel != null) channel.Dispose();
+                if (settingsForm != null) settingsForm.Dispose();
                 tray.Visible = false;
                 tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); progress.Dispose(); dispatcher.Dispose();
             }

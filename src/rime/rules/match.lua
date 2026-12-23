@@ -1,14 +1,19 @@
 -- Longest match, protected phrases and candidate priority.
-local words = require('mafu_data').words
-local longest = {}
-for key in pairs(words) do
-  local first = utf8.codepoint(key)
-  longest[first] = math.max(longest[first] or 0, utf8.len(key))
+local builtin = require('mafu_data')
+local function word_lengths(words)
+  local longest = {}
+  for key in pairs(words) do
+    local first = utf8.codepoint(key)
+    longest[first] = math.max(longest[first] or 0, utf8.len(key))
+  end
+  return longest
 end
 
 -- Greedy longest match. A word with no choices protects every character
 -- inside it, including from the spelling fallback.
-local function scan(text, pos, codes)
+local function scan(text, pos, codes, dict)
+  dict.longest = dict.longest or word_lengths(dict.words)
+  local words, longest = dict.words, dict.longest
   local hits, protected, i = {}, {}, 1
   while i <= #codes do
     local step = 1

@@ -78,7 +78,7 @@ internal static class RimeTest
     {
         if (!ok) throw new InvalidOperationException(message);
     }
-    private static string[] MenuTexts(IntPtr id, bool verbose = true, int normalSlots = 0)
+    private static string[] MenuTexts(IntPtr id, bool verbose = true, int normalSlots = 0, int rewrites = -1)
     {
         var ctx = new Context { Size = Marshal.SizeOf(typeof(Context)) - sizeof(int) };
         Require(RimeGetContext(id, ref ctx) != 0, "Missing engine context.");
@@ -89,15 +89,19 @@ internal static class RimeTest
             Require(menu.Count == 0 || (menu.PageSize == 6 && menu.Count <= 6),
                     "Unexpected candidate count or page size: " + menu.Count + "/" + menu.PageSize);
             var items = new string[menu.Count];
+            int actual = 0;
             for (int i = 0; i < items.Length; i++)
             {
                 var p = IntPtr.Add(menu.Candidates, i * Marshal.SizeOf(typeof(Candidate)));
                 var candidate = (Candidate)Marshal.PtrToStructure(p, typeof(Candidate));
                 items[i] = Read(candidate.Text);
                 string note = Read(candidate.Note);
+                if (note.Contains("替写")) actual++;
                 if (i < normalSlots) Require(!note.Contains("替写"), "Rewrite in a normal slot: " + items[i]);
                 if (verbose) Console.WriteLine("{0}  {1}  {2}", i + 1, items[i], note);
             }
+            Require(rewrites < 0 || actual == rewrites,
+                    "Expected " + rewrites + " rewrites, saw " + actual + " in " + string.Join(", ", items));
             return items;
         }
         finally { RimeFreeContext(ref ctx); }
@@ -394,6 +398,225 @@ internal static class RimeTest
         Console.WriteLine("Commit[{0}]: {1}", index, text);
         Require(text.Length != 0 && text == items[index - 1], "Selection did not commit the complete candidate.");
     }
+    private static void CheckRatios(IntPtr id, string path)
+    {
+        var utf8 = new UTF8Encoding(false);
+        const string rows = "T\t你好\tnihao\nW\t你好\t改甲\t改\t甲\nW\t你好\t改乙\n" +
+                            "W\t你好\t改丙\nW\t你好\t改丁\nW\t你好\t改戊\nW\t你好\t改己\n" +
+                            "T\t你\tni\nW\t你\t分甲\nW\t你\t分乙\nW\t你\t分丙\nW\t你\t分丁\nW\t你\t分戊\n" +
+                            "W\tABCD\tXYZM\tXY\tZM\nW\tABCD\tXYZQ\n";
+        foreach (string client in new[] { "notepad.exe", "League of Legends.exe", "other.exe" })
+        {
+            RimeSetProperty(id, "client_app", client);
+            bool segments = client != "other.exe";
+            var order = segments ? new[] { "改甲", "分甲", "改乙", "分乙", "改丙" }
+                                 : new[] { "改甲", "改乙", "改丙", "改丁", "改戊" };
+            for (int n = 1; n <= 6; n++)
+            {
+                File.WriteAllText(path, "MATOU1\nN\t" + n + "\n" + rows, utf8);
+                Spell(id, "nihao");
+                var items = MenuTexts(id, false, n, 6 - n);
+                Require(items.Length == 6 && items[0] == "你好" && items.Skip(n).SequenceEqual(order.Take(6 - n)),
+                        client + " N=" + n + ": " + string.Join(", ", items));
+                if (n < 6)
+                {
+                    SegmentKey(id, '1' + n, segments ? "" : "改甲");
+                    if (segments) SegmentKey(id, ' ', "改甲");
+                }
+                else SegmentKey(id, '1', "你好");
+                Spell(id, "ni");
+                var first = MenuTexts(id, false, n, 6 - n);
+                SegmentKey(id, 0xff56);
+                var next = MenuTexts(id, false, 6, 0);
+                Require(first.Concat(next).Distinct().Count() == first.Length + next.Length,
+                        "Repeated single character or rewrite across pages.");
+                SegmentKey(id, Escape);
+                foreach (var code in new[] { "ABCD", "abcd" })
+                {
+                    Spell(id, code);
+                    var letters = MenuTexts(id, false, code == "ABCD" ? Math.Min(n, 2) : n, Math.Min(6 - n, 2));
+                    Require(letters[0] == "ABCD" && letters.Distinct().Count() == letters.Length, "Duplicate alias.");
+                    SegmentKey(id, Escape);
+                }
+            }
+            File.WriteAllText(path, "MATOU1\nN\t1\nT\t你好\tnihao\nW\t你好\t改甲\nW\t你好\t改乙\n", utf8);
+            Spell(id, "nihao");
+            var sparse = MenuTexts(id, false, 1, 2);
+            Require(sparse.Take(3).SequenceEqual(new[] { "你好", "改甲", "改乙" }) &&
+                    sparse.Length == 6 && sparse.Distinct().Count() == 6, "Ordinary backfill failed.");
+            SegmentKey(id, Escape);
+        }
+        Console.WriteLine("PASS 1+5 through 6+0, rewrite caps, sparse lists, paging, presets and aliases in three clients");
+    }
+#if RECOMMENDED
+    private static void CheckSingleRecommendation(IntPtr id)
+    {
+        RimeSetProperty(id, "client_app", "League of Legends.exe");
+        Spell(id, "nijialirenshentijiankang");
+        var items = MenuTexts(id, true, 2, 1);
+        Require(items.Length == 6 && items[0] == "你家里人身体健康" && items[2] == "你加里仁身体健康" &&
+                items.Distinct().Count() == 6, "Wrong recommended rule: " + string.Join(", ", items));
+        SegmentKey(id, '3', "你加里仁身体健康");
+        Spell(id, "xialumeishan");
+        MenuTexts(id, false, 6, 0);
+        SegmentKey(id, Escape);
+        RimeSetProperty(id, "client_app", "");
+    }
+#endif
+    private static void CheckPersonalProfile(IntPtr id, string directory)
+    {
+        // Run only in the isolated profile created by RunRimeTest.ps1. Never
+        // overwrite a pre-existing snapshot, even if called with the wrong path.
+        var parent = Directory.GetParent(directory);
+        Require(parent != null && parent.Name.StartsWith("rime-test-", StringComparison.Ordinal),
+                "Personal profile tests require an isolated Rime test folder.");
+        var path = Path.Combine(directory, "matou-user.tsv");
+        var utf8 = new UTF8Encoding(false);
+        const string user =
+            "MATOU1\nT\t你妈\tnima\nW\t你妈\t糙米M\t糙\t米\tM\nW\t你妈\t原样二\n" +
+            "W\tABCD\tXYZM\tXY\tZM\nW\tABCD\tXYZM\tX\tYZM\nT\t特殊词\tnihaowawa\nW\t特殊词\t星光之旅\n" +
+            "W\t你\t自订前缀\t自订\t前缀\nW\t妈\t其他\n";
+        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+        using (var writer = new StreamWriter(file, utf8)) writer.Write(user);
+
+        RimeSetProperty(id, "client_app", "notepad.exe");
+        Spell(id, "nima");
+        var initial = MenuTexts(id, true, 2);
+        Require(initial.Take(5).SequenceEqual(new[] { "你妈", "你", "糙米M", "自订前缀", "原样二" }),
+                "Custom order, segmentation or two normal slots missing.");
+        SegmentKey(id, '3');
+        Require(MenuTexts(id, false).SequenceEqual(new[] { "糙米M" }), "Preset did not enter confirmation.");
+        SegmentKey(id, Back);
+        Require(MenuTexts(id, false).SequenceEqual(initial), "Preset undo did not restore the entire choice.");
+        SegmentKey(id, '3');
+        SegmentKey(id, Tab, "糙");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "米");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "M");
+        CheckIdleSpace(id);
+
+        Spell(id, "nima");
+        SegmentKey(id, '4');
+        Pick(id, "妈");
+        SegmentKey(id, Tab, "自订");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "前缀");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "妈");
+        Spell(id, "nihaowawa");
+        Require(MenuTexts(id, false)[0] == "特殊词", "Custom pinyin was not promoted.");
+        SegmentKey(id, '1', "特殊词");
+        foreach (string code in new[] { "abcd", "ABCD" })
+        {
+            Spell(id, code);
+            Require(MenuTexts(id, false).Take(3).SequenceEqual(new[] { "ABCD", "abcd", "XYZM" }),
+                    "Literal alias missing for " + code);
+            SegmentKey(id, '3');
+            SegmentKey(id, Return, "XYZM");
+        }
+
+        // Output boundaries alone do not create implicit character mappings.
+        File.WriteAllText(path, "MATOU1\nW\tABCD\tXYZX\tXYZ\tX\n", utf8);
+        Spell(id, "ABCD");
+        SegmentKey(id, '3');
+        SegmentKey(id, Tab, "XYZ");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "X");
+        Spell(id, "D");
+        Require(!MenuTexts(id, false).Contains("X"), "A cut created an unwanted D -> X entry.");
+        SegmentKey(id, Escape);
+        File.WriteAllText(path, user + "W\tD\tX\n", utf8);
+        Spell(id, "D");
+        Require(MenuTexts(id, false).Take(3).SequenceEqual(new[] { "D", "d", "X" }),
+                "The explicitly paired D -> X was not offered.");
+        SegmentKey(id, '3', "X");
+        Console.WriteLine("PASS XYZ|X preset independent of an explicit D -> X mapping");
+
+        // Saving while a menu is open must not reinterpret a visible number.
+        Spell(id, "nima");
+        File.WriteAllText(path, user + "P\t你妈\n", utf8);
+        var other = RimeCreateSession();
+        try
+        {
+            Require(other != IntPtr.Zero && RimeSelectSchema(other, "mafu") != 0, "No second session.");
+            RimeSetProperty(other, "client_app", "League of Legends.exe");
+            Spell(other, "nima");
+            Require(!MenuTexts(other, false, 6).Contains("糙米M"), "The new session did not see the saved profile.");
+            SegmentKey(other, Escape);
+        }
+        finally { if (other != IntPtr.Zero) RimeDestroySession(other); }
+        SegmentKey(id, '3');
+        SegmentKey(id, ' ', "糙米M");
+        Spell(id, "nima");
+        var protectedMenu = MenuTexts(id, false, 6);
+        Require(!protectedMenu.Contains("糙米M") && !protectedMenu.Contains("自订前缀"),
+                "A protected phrase leaked a custom rewrite.");
+        SegmentKey(id, Escape);
+
+        // A malformed edit keeps the previous valid configuration, never stock rules.
+        File.WriteAllText(path, "MATOU1\nW\t你妈\t错误切分\t缺\t字\n", utf8);
+        Spell(id, "nima");
+        Require(MenuTexts(id, false, 6).SequenceEqual(protectedMenu), "Invalid edit replaced a valid snapshot.");
+        SegmentKey(id, Escape);
+        File.WriteAllText(path, "MATOU1\n", utf8);
+        Spell(id, "xialumeishan");
+        var empty = MenuTexts(id, false, 6);
+        Require(empty[0] != "下路没闪" && !empty.Contains("下路没⚡"),
+                "An empty profile resurrected a bundled phrase or rule.");
+        SegmentKey(id, Escape);
+        Spell(id, "nihaowawa");
+        Require(!MenuTexts(id, false).Contains("特殊词"), "Removed custom term still active.");
+        SegmentKey(id, Escape);
+
+        File.WriteAllText(path, user + "K\tsend\tEnter\nK\tsplit\tCtrl+Shift+J\nK\tcommit\tF1\n" +
+                          "K\tundo\tAlt+2\nK\tcancel\tF3\nK\tnext\tF5\n", utf8);
+        Spell(id, "abcd");
+        SegmentKey(id, '3');
+        Require(RimeProcessKey(id, '2', 8) != 0 && TakeCommit(id) == "" &&
+                MenuTexts(id, false)[0] == "ABCD", "Custom undo failed.");
+        SegmentKey(id, '3');
+        SegmentKey(id, 0xffc0); // F3
+        Require(MenuTexts(id, false).Length == 0, "Custom cancel failed.");
+        Spell(id, "abcd");
+        SegmentKey(id, '3');
+        SegmentKey(id, 0xffbe, "XYZM"); // F1
+        Spell(id, "abcd");
+        SegmentKey(id, '3');
+        RimeProcessKey(id, 0xffe3, 0); // modifier-only Control and Shift events must not cancel the queue
+        RimeProcessKey(id, 0xffe1, 4);
+        Require(RimeProcessKey(id, 'j', 5) != 0 && TakeCommit(id) == "XY", "Ctrl+Shift+J failed.");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ');
+        SegmentKey(id, 0xffc2, "ZM"); // F5 (F4 belongs to Weasel's scheme switcher)
+        RimeSetProperty(id, "client_app", "other.exe");
+        Spell(id, "abcd");
+        SegmentKey(id, '3', "XYZM");
+        Require(MenuTexts(id, false).Length == 0, "A preset opened outside supported clients.");
+        Console.WriteLine("PASS personal terms, ordered rewrites, preset pieces, custom keys, protection and hot reload");
+        CheckRatios(id, path);
+#if RECOMMENDED
+        // Keep the editor's JSON and backup separate from the synthetic test
+        // profile. Publish just its runtime file into this disposable session.
+        string recommended = Path.Combine(parent.FullName, "recommended-user");
+        new Matou.ProfileStore(recommended).Initialize(true);
+        File.Copy(Path.Combine(recommended, "matou-user.tsv"), path, true);
+        CheckSingleRecommendation(id);
+        RimeSetProperty(id, "client_app", "League of Legends.exe");
+        foreach (string raw in new[] { "shi", "caozuo", "shijie", "mingtian", "chongkai" })
+        {
+            Spell(id, raw);
+            var first = MenuTexts(id, false, 6);
+            Require(first.Length == 6 && first.Distinct().Count() == 6, "Bad first page for " + raw);
+            SegmentKey(id, 0xff56);
+            var next = MenuTexts(id, false, 6);
+            Require(next.Length > 0 && first.Concat(next).Distinct().Count() == 6 + next.Length,
+                    "Duplicate or missing choices on next page for " + raw);
+            SegmentKey(id, Escape);
+        }
+        Console.WriteLine("PASS single recommendation: ProfileStore -> TSV -> Rime, paging and deduplication");
+#endif
+    }
     static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
@@ -423,9 +646,14 @@ internal static class RimeTest
             if (current == "mafu")
             {
                 CheckLiterals(id);
+#if SINGLE_ONLY
+                CheckSingleRecommendation(id);
+#else
                 CheckSegments(id);
+#endif
             }
             for (int i = 4; i < args.Length; i++) Check(id, args[i], int.Parse(args[3]), current == "mafu");
+            if (current == "mafu") CheckPersonalProfile(id, args[1]);
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

@@ -1,6 +1,7 @@
 -- ExportRime.ps1 places the local functions from match, combine and spelling above this entry point.
 -- Only dictionary data is kept across calls. Text and candidates stay local.
-local function generate(text)
+local function generate(text, dict)
+  dict = dict or builtin
   local result = {}
   if type(text) ~= 'string' or text == '' or not utf8.len(text) then return result end
   local seen = {[text]=true}
@@ -11,7 +12,7 @@ local function generate(text)
     end
   end
 
-  local exact = words[text]
+  local exact = dict.words[text]
   if exact then
     for _, v in ipairs(exact) do add(v[1], v[2]) end
     if #exact == 0 or #result == 6 then return result end
@@ -22,7 +23,7 @@ local function generate(text)
     pos[#pos+1], codes[#codes+1] = p, cp
   end
   pos[#pos+1] = #text + 1
-  local hits, protected = scan(text, pos, codes)
+  local hits, protected = scan(text, pos, codes, dict)
 
   local function replace(at, size, value, label)
     add(text:sub(1, pos[at]-1) .. value .. text:sub(pos[at+size]), label)

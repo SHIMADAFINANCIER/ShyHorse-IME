@@ -56,35 +56,43 @@ end
 local function filter(input, env)
   local context = env.engine.context
   local raw = context.input
+  local lexicon = profile(context)
   local pinyin = raw:match("^[a-z']+$") and not context:get_option('ascii_mode')
-  if pinyin and supported(client(context)) then
-    mixed_menu(input, context, raw)
+  local alias = raw:match('^[a-zA-Z]+$') and lexicon.words[raw:upper()]
+  if (pinyin and supported(client(context))) or
+      (alias and #alias > 0 and not context:get_option('ascii_mode')) then
+    mixed_menu(input, context, raw, lexicon)
     return
   end
   -- Other apps use Rime's native selection, without a pending segment queue.
-  -- Give the same four slots to complete rewrites, if available.
+  -- Apply the same quota to whole rewrites, even on a sparse native menu.
   local first, added, count = nil, {}, 0
-  for cand in input:iter() do
-    if not first then first = cand end
-    if not added[cand.text] or cand._end ~= #raw then
-      if cand._end == #raw then added[cand.text] = true end
-      yield(cand)
-      count = count + 1
-      if count == 2 and pinyin and first.start == 0 and first._end == #raw and
-         first.type ~= 'punct' and first.type ~= 'reverse_lookup' and han_length(first.text) then
-        for _, row in ipairs(ranked_rewrites(first.text, nil, false)) do
-          if count >= 6 then break end
-          if not added[row.text] then
-            local rewrite = Candidate('mafu_rewrite', 0, #raw, row.text, '  整句替写')
-            rewrite.preedit = first.preedit
-            added[row.text] = true
-            count = count + 1
-            yield(rewrite)
-          end
-        end
+  local function add_rewrites()
+    if not first or lexicon.normal == 6 or not pinyin or first.start ~= 0 or first._end ~= #raw or
+       first.type == 'punct' or first.type == 'reverse_lookup' or
+       not (han_length(first.text) or lexicon.words[first.text]) then return end
+    local remaining = 6 - lexicon.normal
+    for _, row in ipairs(ranked_rewrites(lexicon, first.text, nil, false)) do
+      if remaining == 0 then break end
+      if not added[row.text] then
+        local rewrite = Candidate('mafu_rewrite', 0, #raw, row.text, '  整句替写')
+        rewrite.preedit = first.preedit
+        added[row.text] = true
+        yield(rewrite)
+        remaining = remaining - 1
       end
     end
   end
+  for cand in input:iter() do
+    if not first then first = cand end
+    if not added[cand.text] then
+      added[cand.text] = true
+      yield(cand)
+      count = count + 1
+      if count == lexicon.normal then add_rewrites() end
+    end
+  end
+  if count < lexicon.normal then add_rewrites() end
 end
 
 -- The progress panel uses the same private channel as the normal game menu.
@@ -191,6 +199,10 @@ local function segments(key, env)
   if redispatching or key:release() then return noop end
   local ctx = env.engine.context
   local ok, result = pcall(process_segments, key, env, client(ctx))
+  if ok and result == noop and not ctx:is_composing() and not env.flow and
+      ((key.keycode >= 65 and key.keycode <= 90) or (key.keycode >= 97 and key.keycode <= 122)) then
+    refresh_profile(env)
+  end
   if ok then return result end
   -- An unavailable optional panel must never trap users in selection mode.
   local picking = env.flow and (env.flow.phase == 'pick' or env.flow.phase == 'confirm')
@@ -205,6 +217,7 @@ local function segments(key, env)
 end
 
 local function init(env)
+  refresh_profile(env)
   env.panel = #channel == 32 and channel:match('^[0-9a-f]+$') ~= nil
   env.page_size = math.min(6, math.max(1, env.engine.schema.config:get_int('menu/page_size') or 6))
   env.report = function(...) if not pcall(report, env, ...) then disconnect(env) end end
@@ -214,10 +227,11 @@ local function init(env)
 end
 
 local function fini(env)
+  if env.profile_id then snapshots[env.profile_id] = nil end
   if env.menu_subscription then env.menu_subscription:disconnect() end
   env.flow, env.report = nil, nil
   disconnect(env)
 end
 
-return {func=filter, literal=literal, literal_key=literal_key,
+return {func=filter, phrases=phrases, literal=literal, literal_key=literal_key,
         segments={init=init, func=segments, fini=fini}}

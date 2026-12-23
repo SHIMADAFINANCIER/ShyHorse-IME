@@ -69,6 +69,14 @@ internal static class RimeFilesTest
         Require(RimeFiles.CanRemoveHost(clean, out why), "fresh dedicated install allows host removal");
         RimeFiles.RemoveProfile(clean,true,Console.WriteLine);
         Require(!Directory.Exists(clean), "clean install leaves no Rime directory or backups");
+
+        string retained = Mock("KeepPreferences");
+        var data = new[] { "matou-profile.json", "matou-profile.json.bak", "matou-user.tsv" };
+        foreach (var name in data) Write(retained, name, "retained " + name);
+        Require(RimeFiles.CanRemoveHost(retained, out why), "independent preferences do not imply a shared host");
+        RimeFiles.RemoveProfile(retained,true,Console.WriteLine);
+        Require(data.All(n => File.ReadAllText(Path.Combine(retained,n)) == "retained " + n),
+            "removing a dedicated host must not remove personal settings");
         RimeFiles.RemoveProfile(clean,true,null);
 
         string keep = Mock("Keep");

@@ -115,8 +115,9 @@ namespace Mafu
         {
             engine = new VariantEngine();
             using (var xml = Resource("Main.xaml")) Window = (Window)XamlReader.Load(xml);
-            using (var xml = Resource("Logo.xaml"))
-                Window.Icon = El<Image>("Logo").Source = (ImageSource)XamlReader.Load(xml);
+            using (var png = Resource("ShyHorse.png"))
+                Window.Icon = El<Image>("Logo").Source = System.Windows.Media.Imaging.BitmapFrame.Create(
+                    png, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
             input = El<TextBox>("Input");
             rows = El<ItemsControl>("Rows");
             flash = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -30,39 +31,55 @@ internal static class GameWindowTest
 
     static void PreviewMenus()
     {
-        var sample = PanelContext.Sample;
         var plain = Plain("shi", "是", "时", "事", "市", "试", "十");
         var legacy = Plain("", "一", "二", "三", "四", "五", "六", "七");
         var longMenu = new CandidateMenu(new string('a', 512), new[] {
-            new CandidateRow("W", new string('闪', 1536), ""),
-            new CandidateRow("P", "下路", new string('a', 512)),
-            new CandidateRow("S", "下🦌", "mei shan"),
-            new CandidateRow("R", "下路没⚡", "")
+            new CandidateRow("W", new string('家', 1536), ""),
+            new CandidateRow("P", "你家", new string('a', 512)),
+            new CandidateRow("S", "你加", "li ren shen ti jian kang"),
+            new CandidateRow("R", "你加里仁身体健康", "")
         });
-        Require(sample.Rows.Length == 6 && sample.Spelling.Length > 0 &&
-                string.Concat(Array.ConvertAll(sample.Rows, r => r.Kind)) == "WPFSFS",
-                "sample should contain two originals and four interleaved rewrites");
-        for (int i = 0; i < sample.Rows.Length; i++)
-            Require(sample.Rows[i].Tail == (i % 2 == 1 ? "mei shan" : ""), "unexpected spelling tail");
+        Require(CandidateOptions.Parse("{}").NormalCount == 2 && PanelContext.Sample.Rows[2].Kind == "F",
+            "the old profile must keep the default two normal choices");
         foreach (var size in new[] { new Size(200,360), new Size(1280,720), new Size(1920,1080), new Size(3840,2160) })
-        using (var panel = GameCandidateWindow.Preview(size.Width, size.Height, 0, sample))
         using (var normal = GameCandidateWindow.Preview(size.Width, size.Height, 4, plain))
         using (var old = GameCandidateWindow.Preview(size.Width, size.Height, 6, legacy))
         using (var wide = GameCandidateWindow.Preview(size.Width, size.Height, 2, longMenu))
         {
-            // The seven- and six-row plain pages differ by one row; the
-            // mixed six-row menu adds just a single one-third-row divider.
+            // The seven- and six-row plain pages differ by one row.
             int rowHeight = old.Height - normal.Height;
-            Require(rowHeight > 0 && panel.Height - normal.Height == rowHeight / 3,
-                    "expected only one divider for mixed rewrites and none for native input");
-            int splitY = rowHeight * 5 / 4 + rowHeight / 8 + 2 * rowHeight + rowHeight / 6;
-            Color split = panel.GetPixel(panel.Width / 2, splitY);
-            Require(split.R > split.G && split.G > split.B, "missing gold line after two ordinary choices");
-            Require(panel.GetPixel(0,0).A == 0 && panel.GetPixel(panel.Width/2, 4).A == 255, "corner cutout");
-            Require(wide.Width <= Math.Max(180, size.Width * 2 / 5) && wide.Height < panel.Height,
+            Require(rowHeight > 0, "legacy page size");
+            Require(wide.Width <= Math.Max(180, size.Width * 2 / 5) && wide.Height < normal.Height,
                     "long menu overshot the display limit");
+            for (int n = 1; n <= 6; ++n)
+            {
+                var options = CandidateOptions.Parse("{\"normalCount\":" + n + "}");
+                var sample = PanelContext.SampleFor(options.NormalCount);
+                Require(sample.Rows.Length == 6 && sample.Spelling == "ni jia li ren shen ti jian kang" &&
+                    sample.Rows[0].Text == "你家里人身体健康", "wrong sample");
+                for (int i = 1; i < sample.Rows.Length; ++i)
+                {
+                    var row = sample.Rows[i];
+                    Require(i == n ? row.Kind == "F" && row.Text == "你加里仁身体健康" && row.Tail == "" :
+                        (row.Kind == "P" || row.Kind == "N") && row.Tail != "" && sample.Spelling.EndsWith(row.Tail),
+                        "incorrect rewrite or fallback at normalCount=" + n + ", index=" + i);
+                }
+                using (var panel = GameCandidateWindow.Preview(size.Width, size.Height, n - 1, sample, options))
+                {
+                    Require(panel.Height - normal.Height == (n == 6 ? 0 : rowHeight / 3),
+                        "expected exactly one divider when rewrites exist");
+                    if (n < 6)
+                    {
+                        int splitY = rowHeight * 5 / 4 + rowHeight / 8 + n * rowHeight + rowHeight / 6;
+                        Color split = panel.GetPixel(panel.Width / 2, splitY);
+                        Require(split.R > split.G && split.G > split.B, "wrong gold line at normalCount=" + n);
+                    }
+                    Require(panel.GetPixel(0,0).A == 0 && panel.GetPixel(panel.Width/2, 4).A == 255, "corner cutout");
+                    Require(panel.Width <= size.Width, "sample exceeds game width");
+                }
+            }
         }
-        Console.WriteLine("PASS 2+4 mixed, ungrouped, previous-version and long candidate previews");
+        Console.WriteLine("PASS normal slots 1-6, single recommended rewrite, fallback rows, divider, legacy and long pages");
     }
     static string[] Readout(string packet)
     {
@@ -70,13 +87,119 @@ internal static class GameWindowTest
         Require(progress != null, "rejected sample " + packet);
         return PanelContext.Readout(progress);
     }
+    static void Layout(Size screen)
+    {
+        var area = new Rectangle(-screen.Width + 57, -28, screen.Width, screen.Height);
+        var config = new CandidateOptions();
+        using (var menu = GameCandidateWindow.Preview(screen.Width, screen.Height, 0, PanelContext.Sample))
+        using (var info = GameCandidateWindow.PreviewProgress(screen.Width, screen.Height, Readout("P\tpick\t1\t2\txia\t下")))
+        using (var shortPage = GameCandidateWindow.Preview(screen.Width, screen.Height, 0, Plain("xia", "下")))
+        {
+            int h = info.Height / 6;
+            foreach (int x in new[] { 0, 3, 50, 97, 100 })
+            for (int y = 0; y <= 100; ++y)
+            {
+                config.X = x;
+                config.Y = y;
+                var panel = GameCandidateWindow.Place(area, menu.Size, h, false, config);
+                var progress = GameCandidateWindow.Place(area, info.Size, h, true, config);
+                var shortBox = GameCandidateWindow.Place(area, shortPage.Size, h, false, config);
+                Require(area.Contains(panel) && area.Contains(progress) && !panel.IntersectsWith(progress),
+                    "invalid configured position " + panel + " / " + progress + " inside " + area);
+                Require(shortBox.Top == panel.Top, "selection jumped after page shrank");
+                if (x == 0) Require(panel.Left == area.Left, "left anchor");
+                if (x == 100) Require(panel.Right == area.Right, "right anchor");
+                if (y == 0) Require(panel.Top == area.Top, "top anchor");
+                if (y == 100) Require(panel.Bottom == area.Bottom, "bottom anchor");
+            }
+        }
+    }
+
+    static void Settings()
+    {
+        var config = CandidateOptions.Parse(@"{""general"":[false,true,false,false],""anchor"":{""x"":89,""y"":7},
+          ""keys"":[""Enter"",""Ctrl+Space"",""F9"",""F7"",""Shift+Escape"",""F8""]}");
+        Require(config.X == 89 && config.Y == 7 && !config.General[0] && config.General[1] &&
+            !config.General[2] && !config.General[3], "saved options");
+        Require(config.Keys[1] == "Ctrl+空格" && config.Keys[4] == "Shift+Esc", "localized key labels");
+        string confirm = "P\tconfirm\t2\t2\t你加里仁 ｜ 身体健康\t你加里仁身体健康";
+        var lines = PanelContext.Readout(SegmentProgress.Parse(confirm), config);
+        Require(lines[2].Contains("F9 分段") && lines[3].Contains("F7撤销") && lines[3].Contains("Shift+Esc"),
+            "configured confirm keys");
+        Require(PanelContext.Readout(SegmentProgress.Parse("P\tready\t2\t2\t身体健康\t"), config)[3].Contains("F8"),
+            "configured next key");
+        Require(PanelContext.Readout(SegmentProgress.Parse("P\tpick\t1\t2\tshen ti jian kang\t你加里仁"), config)[2] == "",
+            "hide remaining spelling in progress");
+        string[] texts = { "你家里人身体健康", "你加里仁身体健康" }, labels = { "正常整句", "整句替写" };
+        var expected = CandidatePreview.Render(PanelContext.Sample.Spelling, texts, labels, 1);
+        var classic = CandidatePreview.RenderProgress(confirm);
+        CandidatePreview.Options = config;
+        try
+        {
+            var actual = CandidatePreview.Render(PanelContext.Sample.Spelling, texts, labels, 1);
+            var progress = CandidatePreview.RenderProgress(confirm);
+            Require(Convert.ToBase64String(expected) != Convert.ToBase64String(actual), "rewrite highlighting unchanged");
+            Require(Convert.ToBase64String(classic) != Convert.ToBase64String(progress), "progress key labels unchanged");
+            using (var stream = new MemoryStream(actual))
+            using (var image = Image.FromStream(stream))
+            using (var source = GameCandidateWindow.Preview(1920, 1080, 1, new CandidateMenu(PanelContext.Sample.Spelling, new[] {
+                new CandidateRow("W", texts[0], ""), new CandidateRow("F", texts[1], "")
+            }), config))
+                Require(image.RawFormat.Guid == System.Drawing.Imaging.ImageFormat.Png.Guid &&
+                    image.Size == source.Size, "settings PNG was not rendered by the native preview");
+            for (int count = 1; count <= 6; ++count)
+            {
+                config.NormalCount = count;
+                using (var bitmap = GameCandidateWindow.Preview(1920, 1080, 0, PanelContext.SampleFor(count), config))
+                using (var stream = new MemoryStream())
+                {
+                    bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                    Require(Convert.ToBase64String(CandidatePreview.RenderSample()) == Convert.ToBase64String(stream.ToArray()),
+                        "position preview ignored the saved quota");
+                }
+            }
+        }
+        finally { CandidatePreview.Options = new CandidateOptions(); }
+        foreach (var screen in new[] { new Size(200,360), new Size(640,360), new Size(1280,720),
+            new Size(1920,1080), new Size(3440,1440), new Size(3840,2160) }) Layout(screen);
+        Console.WriteLine("PASS custom keys, preview images and two independent panels at percentage anchors");
+    }
+
+    static void TraySwitches()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "MatouWindowTest-" + Guid.NewGuid().ToString("N"));
+        var store = new ProfileStore(dir);
+        try
+        {
+            store.Initialize(false);
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var profile = json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(store.Load());
+            profile["normalCount"] = 5;
+            store.Save(json.Serialize(profile));
+            string before = store.Load();
+            CandidateOptions.SaveSwitch(store, 0, false);
+            CandidateOptions.SaveSwitch(store, 1, false);
+            var config = CandidateOptions.Parse(store.Load());
+            Require(!config.General[0] && !config.General[1] && config.General[2] && config.General[3] && config.NormalCount == 5,
+                "tray toggles not persisted");
+            CandidateOptions.SaveSwitch(store, 0, true);
+            CandidateOptions.SaveSwitch(store, 1, true);
+            Require(store.Load() == before, "tray toggles changed another setting");
+        }
+        finally
+        {
+            store.Remove();
+            if (Directory.Exists(dir)) Directory.Delete(dir);
+        }
+        Console.WriteLine("PASS tray switches round-trip in an isolated Rime directory");
+    }
     static void RefreshWindow()
     {
         var clock = Stopwatch.StartNew();
         do { Application.DoEvents(); Thread.Sleep(12); } while (clock.ElapsedMilliseconds < 240);
     }
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         var watchdog = new System.Threading.Timer(delegate {
             Console.Error.WriteLine("Window test exceeded its eight-second budget."); Environment.Exit(2);
@@ -89,6 +212,8 @@ internal static class GameWindowTest
             Require(PanelContext.IsMatch("League of Legends"), "game process");
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
             PreviewMenus();
+            Settings();
+            TraySwitches();
             var stages = new[] {
                 Readout("P\tpick\t1\t2\twangwei\t我是"),
                 Readout("P\tpick\t2\t3\twei\t我是 ｜ 王"),
@@ -104,7 +229,8 @@ internal static class GameWindowTest
                     "confirmation instructions");
             Require(SegmentProgress.Parse("P\tpreview\t1\t2\t旧版\t") == null &&
                     SegmentProgress.Parse("P\tconfirm\t1\t3\t不完整\t") == null &&
-                    SegmentProgress.Parse("P\tpick\t32\t33\t超长\t内容") == null, "invalid packet accepted");
+                    SegmentProgress.Parse("P\tpick\t48\t49\t超长\t内容") == null, "invalid packet accepted");
+            Require(SegmentProgress.Parse("P\tpick\t47\t48\t最后\t内容") != null, "48-segment packet rejected");
             foreach (var screen in new[] { new Size(1280, 720), new Size(1920, 1080) })
             {
                 Size firstSize = Size.Empty;
@@ -117,6 +243,7 @@ internal static class GameWindowTest
                 }
             }
             Console.WriteLine("PASS stable progress layout across six states at 720p and 1080p");
+            if (args.Length == 1 && args[0] == "--offscreen") return 0;
             using (var panel = new GameCandidateWindow())
             {
                 Console.WriteLine("Created display surface.");
@@ -146,12 +273,12 @@ internal static class GameWindowTest
                 panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
                 RefreshWindow();
                 Require(panel.PaintCount == painted, "identical menu was repainted");
-                copy[3] = new CandidateRow("S", copy[3].Text, "mei");
+                copy[3] = new CandidateRow(copy[3].Kind, copy[3].Text, "jia");
                 panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
                 RefreshWindow();
                 Require(panel.PaintCount > painted, "remaining spelling update was ignored");
                 painted = panel.PaintCount;
-                panel.Present(area,2,new CandidateMenu("xia lu mei", copy));
+                panel.Present(area,2,new CandidateMenu("ni jia li ren", copy));
                 RefreshWindow();
                 Require(panel.PaintCount > painted, "header spelling update was ignored");
                 using (var progress = new GameCandidateWindow())
@@ -182,9 +309,13 @@ internal static class GameWindowTest
                     Require(!progress.EverActivated && first == GetForegroundWindow(), "progress panel stole focus");
                     Console.WriteLine("PASS independent progress display, caching, refresh, hide and focus retention");
                 }
-                panel.Present(area,0,Plain("yi qi da long", "一起打龙", "1起打龙", "一起打🐉"));
+                panel.Present(area,0,Plain("jian kang", "健康", "建康", "建"));
                 RefreshWindow();
-                Require(Bounds(handle).Height < bounds.Height && Bounds(handle).Location == bounds.Location, "incorrect paging");
+                var resized = Bounds(handle);
+                // A long header makes the first page wider. The horizontal
+                // anchor is a fraction of the travel left after each resize.
+                Require(resized.Height < bounds.Height && resized.Top == bounds.Top &&
+                    resized.Left == area.Left + (area.Width - resized.Width) * panel.Options.X / 100, "incorrect paging");
                 panel.Present(area,-1,null);
                 RefreshWindow();
                 Require(!panel.Displayed && !IsWindowVisible(panel.Handle) && first == GetForegroundWindow() && !panel.EverActivated,"hide");

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+ <title>马头输入法设置</title>
+ <style>/*SETTINGS_CSS*/</style>
+</head>
+<body spellcheck="false">
+<div id="shy-dict-studio" inert>
+ <section class="lib-frame" aria-label="马头输入法设置">
+  <header class="lib-head">
+   <div class="lib-name"><span></span><h2>马头输入法 <b>/</b> 设置</h2></div>
+   <nav aria-label="设置"><button type="button" data-page="library" aria-pressed="true">词库管理</button><button type="button" data-page="position">候选窗位置</button><button type="button" data-page="keys">快捷键</button><button type="button" data-page="general">综合</button></nav>
+   <button type="button" data-page="support" class="author-btn" aria-label="打赏作者"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21 3.9 13C-3 5.8 6-1 12 6.5 18-1 27 5.8 20.1 13Z"/></svg>打赏作者</button>
+  </header>
+  <section class="lib-home">
+   <div class="lib-toolbar">
+    <input type="search" class="find" aria-label="搜索原词、拼音或替写" placeholder="搜索原词、拼音或替写结果" autocomplete="off">
+    <div class="filters" role="group" aria-label="词条筛选"></div>
+    <button type="button" class="gold-btn new-word">＋ 新增词条</button>
+   </div>
+   <div class="lib-columns">
+    <section class="lib-groups" aria-label="所有词库"></section>
+    <section class="lib-words" aria-label="原词列表"></section>
+    <section class="lib-detail" aria-label="词条详情"></section>
+   </div>
+  </section>
+  <section class="lib-other" hidden></section>
+  <footer class="lib-bottom"><div class="lib-notice" role="status" aria-live="polite">正在读取个人设置…</div><div class="lib-acts"></div></footer>
+ </section>
+ <section class="lib-editor" aria-label="词条编辑" hidden>
+ <div id="studio-pair">
+ <section class="mp" aria-label="分段上屏与词库配对">
+  <header><button type="button" class="back-home">‹ 返回词库</button><h2>编辑替写</h2><small class="where"></small><div class="text-actions"><button type="button" data-change>编辑文字</button></div></header>
+  <div class="new-entry">
+   <div class="meta-controls">
+    <label>存入词库<select class="group-select"></select></label>
+    <label>原词<input type="text" data-from maxlength="48" placeholder="输入原词" autocomplete="off"></label>
+    <label>替写结果<input type="text" data-to maxlength="48" placeholder="输入替写结果" autocomplete="off"></label>
+   </div>
+   <div class="meta-extra"><label>常用词拼音<input type="text" data-py maxlength="64" placeholder="选填，输入完整拼音" autocomplete="off"></label><label><input type="checkbox" data-protected> 设为保护词</label></div>
+   <div class="meta-bottom"><small></small><button type="button" data-expand>配对、分段与试打 ↓</button></div>
+  </div>
+  <div class="entry-issue" role="status" aria-live="polite" hidden></div>
+  <main>
+   <section class="upper">
+    <div class="sources">
+     <section class="green"><h3>原词</h3><div class="letters" aria-label="原词选字"></div></section>
+     <section class="red"><h3>替写词</h3><div class="letters" aria-label="替写选字"></div></section>
+    </div>
+    <div class="strip notice"><div class="hint" role="status"></div><div class="ops"><button type="button" data-back>撤销</button><button type="button" data-clear>清空格子</button></div></div>
+    <div class="board">
+     <div class="slots" aria-label="同列配对"></div>
+     <div class="adjust">
+      <div class="green"><span></span><button type="button" data-add aria-label="增加一个原词格">＋</button><button type="button" data-less aria-label="减少一个原词格">−</button></div>
+      <div class="red"><span></span><button type="button" data-add aria-label="增加一个替写格">＋</button><button type="button" data-less aria-label="减少一个替写格">−</button></div>
+     </div>
+    </div>
+    <div class="review"><b>独立词条</b><div class="matches" aria-live="polite"></div><small class="count"></small></div>
+   </section>
+   <section class="lower">
+     <section class="preview" aria-label="分段预览">
+      <div class="strip sectiontitle">
+       <label class="switch"><input type="checkbox" checked data-enable>分段上屏</label>
+       <small class="numParts"></small>
+      </div>
+      <div class="ops"><button type="button" data-follow>按红格切分</button><button type="button" data-all>逐字分段</button><button type="button" data-none>合为整句</button></div>
+      <h3>分段预览 · 点击字间调整分隔线</h3>
+      <div class="cuts" role="group" aria-label="点击字间添加或移除分隔线"></div>
+      <div class="sequence"><b>上屏顺序</b><div class="pieces" aria-live="polite"></div></div>
+     </section>
+     <section class="arena" aria-label="对局试打">
+      <div class="strip"><h3>对局试打</h3><button type="button" data-replay>重新试打</button></div>
+      <div class="trial-normal-only" hidden>
+       <span>当前对局只显示普通候选。</span>
+       <button type="button" data-try-rewrite>试打当前替写</button>
+      </div>
+      <div class="stage">
+       <div class="screen" aria-live="polite"></div>
+       <div class="sent" role="log" aria-label="模拟队伍消息"></div>
+      </div>
+      <label class="chat"><span>队伍</span><input aria-label="模拟聊天框" type="text" autocomplete="off" spellcheck="false" maxlength="100"></label>
+      <div class="keys" role="group" aria-label="试打按键">
+       <button type="button" data-key="Tab"><kbd>Tab</kbd><small></small></button>
+       <button type="button" data-key="Space"><kbd>空格</kbd><small></small></button>
+       <button type="button" data-key="Enter"><kbd>Enter</kbd><small></small></button>
+      </div>
+     </section>
+   </section>
+  </main>
+  <footer><div class="message" aria-live="polite"></div><div class="draft-exit" hidden><button type="button" data-stay>继续编辑</button><button type="button" data-abandon>放弃修改</button></div><button type="button" class="save">保存</button></footer>
+  <span class="ghost" hidden></span>
+ </section>
+</div>
+
+ </section>
+</div>
+<template id="candidate-ratio">
+ <section class="candidate-ratio" aria-labelledby="ratio-label">
+  <div class="lib-row">
+   <h4 id="ratio-label">候选比例</h4>
+   <output for="normal-count" aria-live="polite"></output>
+  </div>
+  <input id="normal-count" data-normal-count type="range" min="1" max="6" step="1"
+         aria-label="普通候选数量" aria-describedby="ratio-help">
+  <div class="candidate-slots" aria-hidden="true"></div>
+  <div id="ratio-help"></div>
+ </section>
+</template>
+<script>/*SETTINGS_JS*/</script>
+</body>
+</html>

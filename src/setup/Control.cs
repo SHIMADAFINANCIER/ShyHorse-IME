@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace Mafu.Setup
@@ -16,10 +15,11 @@ namespace Mafu.Setup
             var normal = Path.Combine(parent, "Rime");
             string custom = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Rime\Weasel",
                 "RimeUserDir", null) as string;
-            if (!string.IsNullOrWhiteSpace(custom) &&
-                !string.Equals(Path.GetFullPath(custom).TrimEnd('\\'), normal, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("小狼毫使用自定义数据目录，已停止自动清理。");
-            return normal;
+            if (string.IsNullOrWhiteSpace(custom)) return normal;
+            string path = Environment.ExpandEnvironmentVariables(custom);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(path, @"^[A-Za-z]:[\\/]"))
+                throw new InvalidOperationException("无法确认小狼毫的本机数据目录。");
+            return Path.GetFullPath(path).TrimEnd('\\');
         }
 
         [STAThread]
@@ -47,27 +47,22 @@ namespace Mafu.Setup
                 string root = Root();
                 string reason;
                 bool localOnly = RimeFiles.CanRemoveHost(root, out reason);
+                if (!string.Equals(root, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rime"),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    localOnly = false;
+                    reason = "小狼毫使用自定义数据目录，已保留小狼毫。";
+                }
                 if (name == "inspect")
                 {
                     Console.WriteLine("Only default Mafu data: " + localOnly);
                     if (!localOnly) Console.WriteLine(reason);
                     return localOnly ? 0 : 3;
                 }
-                if (name == "ask" || name == "ask-shared")
-                {
-                    if (name == "ask-shared")
-                    {
-                        localOnly = false;
-                        reason = "小狼毫由其他软件安装、已更新或有其他用户使用。";
-                    }
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
-                    return Confirm.Ask(localOnly, reason);
-                }
                 if (name == "clean" || name == "clean-host")
                 {
                     if (!File.Exists(Path.Combine(folder, "installation.json"))) return 64;
-                    RimeFiles.RemoveProfile(root, name == "clean-host", Console.WriteLine);
+                    RimeFiles.RemoveProfile(root, localOnly && name == "clean-host", Console.WriteLine);
                     return 0;
                 }
                 return 64;

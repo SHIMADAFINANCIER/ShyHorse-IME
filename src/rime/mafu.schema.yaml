@@ -9,14 +9,16 @@ __patch:
   - "engine/processors/@after 0": "lua_processor@*mafu_filter*literal_key"
   # Remember actual prefix choices. Tab has meaning only after the last one.
   - "engine/processors/@before 0": "lua_processor@*mafu_filter*segments"
+  # The personal snapshot, when present, supersedes the bundled phrase table.
+  - "engine/translators/@1": "lua_translator@*mafu_filter*phrases"
   - "engine/translators/@next": "lua_translator@*mafu_filter*literal"
   - mafu.custom:/patch?
 
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.6"
-  description: "一页六项。1、2 正常输入，3～6 按优先级混排整句与分段替写。逐段选完后按 Tab 分段上屏。"
+  version: "0.7"
+  description: "一页六项，可设置普通候选数，余位混排整句与分段替写。支持个人词库、预设分段和快捷键。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
 ascii_composer:

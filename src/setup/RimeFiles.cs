@@ -120,6 +120,10 @@ namespace Mafu.Setup
                     Directory.GetFileSystemEntries(path).All(child => KnownEntry(child, name));
             if (folder == "build") return IsCache(path);
             if (folder == "lua") return Files.Contains(@"lua\" + name);
+            // Matou's independent settings survive even a dedicated Weasel
+            // removal. Only MatouCandidates --remove-profile may erase them.
+            if (name == "matou-profile.json" || name == "matou-profile.json.bak" ||
+                name == "matou-user.tsv") return true;
             return name == StampName || Files.Contains(name) || name == DefaultName || HostState(path);
         }
 

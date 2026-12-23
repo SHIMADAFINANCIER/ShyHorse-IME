@@ -1,37 +1,27 @@
 ﻿[CmdletBinding()]
-param([switch]$OwnWeasel, [switch]$VerifyOnly, [guid]$Report = [Guid]::Empty)
+param(
+    [switch]$OwnWeasel,
+    [switch]$VerifyOnly,
+    [switch]$NoStartup,
+    [guid]$Report = [Guid]::Empty,
+    [string]$OwnerSid
+)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'Common.ps1')
 trap {
-    if ($Report -ne [Guid]::Empty) {
-        $errorLog = Join-Path ([IO.Path]::GetTempPath()) ("Matou-" + $Report + ".txt")
-        $file = [IO.File]::Open($errorLog,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-        try {
-            $data = [Text.Encoding]::UTF8.GetBytes($_.Exception.Message + [Environment]::NewLine + $_.ScriptStackTrace)
-            $file.Write($data,0,$data.Length)
-        } finally { $file.Dispose() }
-    }
-    break
+    Write-MafuFailure $_.Exception.Message $Report
+    exit 1
 }
 if (![Environment]::Is64BitProcess) { throw '请在 64 位 Windows PowerShell 中运行。' }
+if ($OwnerSid -and $OwnerSid -ne $MafuSid) { throw '授权账户与安装账户不同，已停止操作。' }
 $mafuVersion = & (Join-Path $PSScriptRoot 'Get-MafuVersion.ps1')
 if (!(Test-MafuAdministrator) -and !$VerifyOnly) {
-    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $token = [Guid]::NewGuid()
-    $argsForChild = @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"' + $PSCommandPath + '"'),'-Report',$token.ToString())
-    if ($OwnWeasel) { $argsForChild += '-OwnWeasel' }
-    $child = Start-Process -FilePath $ps -ArgumentList $argsForChild -WindowStyle Hidden -Verb RunAs -Wait -PassThru
-    if ($child.ExitCode) {
-        $errorLog = Join-Path ([IO.Path]::GetTempPath()) ("Matou-" + $token + ".txt")
-        if (Test-Path -LiteralPath $errorLog) {
-            $details = Get-Content -LiteralPath $errorLog -Raw -Encoding UTF8
-            Remove-Item -LiteralPath $errorLog
-            throw $details
-        }
-        throw '注册系统入口未完成。请用当前用户的管理员权限重试。'
-    }
-    & $PSCommandPath -VerifyOnly
-    return
+    $options = @()
+    if ($OwnWeasel) { $options += '-OwnWeasel' }
+    if ($NoStartup) { $options += '-NoStartup' }
+    Invoke-MafuAdminScript $PSCommandPath $options
+    $VerifyOnly = $true
 }
 
 Assert-MafuLocation $MafuRoot
@@ -42,8 +32,9 @@ if (Test-Path -LiteralPath $MafuState) {
     $record = Get-Content -LiteralPath $MafuState -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.owner -ne $MafuSid) { throw '安装记录属于其他 Windows 账户。' }
 }
+Assert-MafuUserPath $record
 if (!$VerifyOnly) {
-    $userDir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Rime'
+    $userDir = Get-MafuUserPath
     if (!(Test-Path -LiteralPath (Join-Path $userDir 'mafu-installed.json')) -or
         !(Test-Path -LiteralPath (Join-Path $userDir 'build\mafu.schema.yaml'))) {
         throw '未找到当前账户的马头输入法，请先运行安装脚本部署方案。'
@@ -54,7 +45,14 @@ if (!$VerifyOnly) {
     $replace = if ($record) { $record.replaceBase } else { $own -and ($existing -contains $MafuBaseId) }
     $previousArp = Get-ItemProperty -LiteralPath $MafuArp -ErrorAction SilentlyContinue
     if ($previousArp -and $previousArp.InstallLocation -ne $MafuRoot) { throw '已有其他程序使用了相同的卸载注册项。' }
+    # 0.6 used the actual login shortcut as its sole source of truth.
+    $startup = if ($record) { Test-Path -LiteralPath $MafuCandidateLinks[1] -PathType Leaf } else { !$NoStartup }
+    Assert-MafuLocation $MafuShortcut
+    if ((Test-Path -LiteralPath $MafuShortcut) -and $shell.CreateShortcut($MafuShortcut).TargetPath -ne $MafuUninstall) {
+        throw '已有其他程序使用了相同的卸载快捷方式。'
+    }
     foreach ($path in $MafuCandidateLinks) {
+        if (!$startup -and $path -eq $MafuCandidateLinks[1]) { continue }
         Assert-MafuLocation $path
         if ((Test-Path -LiteralPath $path) -and (!$record -or $shell.CreateShortcut($path).TargetPath -ne $MafuCandidates)) {
             throw "检测到其他同名的快捷方式，已保留它。请检查 $path"
@@ -69,7 +67,7 @@ if (!$VerifyOnly) {
         }
         $record = [ordered]@{
             version=$mafuVersion;owner=$MafuSid;replaceBase=$replace;hostOwned=$false
-            hostUninstaller='';hostFiles=@()
+            hostUninstaller='';hostFiles=@();profileRoot=$userDir;startup=$startup
         }
         if ($own -and (Test-Path -LiteralPath $WeaselRemove)) {
             $record.hostUninstaller = (Get-FileHash -LiteralPath $WeaselRemove).Hash
@@ -85,6 +83,11 @@ if (!$VerifyOnly) {
     # The outer installer also stops the old panel before updating its Lua
     # module. Check again here in case the user restarted it during deployment.
     Stop-MafuCandidates
+    Wait-MafuPayload
+    if ($record -is [pscustomobject]) {
+        $record | Add-Member -NotePropertyName profileRoot -NotePropertyValue $userDir -Force
+        $record | Add-Member -NotePropertyName startup -NotePropertyValue $startup -Force
+    }
     $record.version = $mafuVersion
     New-Item -Path $MafuRoot -ItemType Directory -Force | Out-Null
     foreach ($file in $MafuPayload) {
@@ -112,15 +115,15 @@ if (!$VerifyOnly) {
     $link.IconLocation = "$MafuUninstall,0"
     $link.Description = '移除马头输入法及其专用配置'
     $link.Save()
-    # Both shortcuts are per-user. Only an explicit Start menu launch previews
-    # candidates. Login starts the tray utility without showing a sample.
+    # Only the explicit Start menu launch opens Settings.
     foreach ($path in $MafuCandidateLinks) {
+        if (!$startup -and $path -eq $MafuCandidateLinks[1]) { continue }
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
         $link = $shell.CreateShortcut($path)
         $link.TargetPath = $MafuCandidates
         $link.WorkingDirectory = $MafuRoot
         $link.IconLocation = "$MafuCandidates,0"
-        $link.Arguments = if ($path -eq $MafuCandidateLinks[0]) { '--demo' } else { '' }
+        $link.Arguments = if ($path -eq $MafuCandidateLinks[0]) { '--settings' } else { '' }
         $link.Description = '在英雄联盟对局中显示马头输入法的选词窗口'
         $link.Save()
     }
@@ -144,8 +147,9 @@ if ($record.version -ne $mafuVersion -or $arp.DisplayVersion -ne $mafuVersion -o
     throw '未能确认游戏候选窗版本。'
 }
 foreach ($path in $MafuCandidateLinks) {
+    if (!$record.startup -and $path -eq $MafuCandidateLinks[1]) { continue }
     $link = $shell.CreateShortcut($path)
-    $expected = if ($path -eq $MafuCandidateLinks[0]) { '--demo' } else { '' }
+    $expected = if ($path -eq $MafuCandidateLinks[0]) { '--settings' } else { '' }
     if ($link.TargetPath -ne $MafuCandidates -or [string]$link.Arguments -ne $expected) {
         throw "未能确认游戏候选窗快捷方式 $path"
     }
@@ -153,7 +157,7 @@ foreach ($path in $MafuCandidateLinks) {
 Write-Output ('Windows 键盘列表 ' + ($enabled -join ', '))
 Write-Output ('已安装的应用 ' + $arp.DisplayName + ' ' + $arp.DisplayVersion)
 Write-Output ('卸载入口 ' + $arp.UninstallString)
-Write-Output '游戏候选窗已加入当前账户的开始菜单和登录启动项。'
+Write-Output ('游戏候选窗登录自启 ' + $record.startup)
 Write-Output ('专用小狼毫安装 ' + (Test-MafuDedicatedHost $record))
 & $MafuAdmin inspect
 if ($LASTEXITCODE -notin @(0,3)) { throw '无法核实小狼毫配置。' }
