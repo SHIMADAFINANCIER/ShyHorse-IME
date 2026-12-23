@@ -22,7 +22,7 @@ internal static class WizardTest
         foreach (Control child in control.Controls) Realize(child);
     }
 
-    static void Capture(WizardForm form, string page)
+    static void Capture(Form form, string page)
     {
         if (snapshots == null) return;
         Realize(form);
@@ -48,10 +48,113 @@ internal static class WizardTest
     {
         var button = Find<Button>(form, caption);
         Require(button != null && button.Enabled, "Missing button " + caption);
+        InvokeClick(button);
+    }
+
+    static void InvokeClick(Button button)
+    {
         // PerformClick skips buttons on hidden windows. Trigger only our local
         // Click handler without showing a dialog or sending any system input.
         typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(button, new object[] { EventArgs.Empty });
+    }
+
+    const string ConsentText = "我已阅读、理解并同意";
+    const string NoticeLink = "《使用须知与免责声明》";
+    const string TutorialText = "完成后打开新手教程";
+
+    static bool NoticeContains(Panel viewport, string fragment)
+    {
+        foreach (Control item in viewport.Controls)
+            if (item is Label && item.Text.Contains(fragment)) return true;
+        return false;
+    }
+
+    static void CheckConsentLayout(WizardForm form, CheckBox check, LinkLabel link)
+    {
+        var cancel = Find<Button>(form, "取消");
+        Require(cancel != null && form.CancelButton == cancel && cancel.Enabled, "welcome must allow cancellation");
+        foreach (Control child in form.Controls)
+            Require(!(child is Label) || !child.Text.StartsWith("重要提示"), "unexpected welcome warning");
+        Require(check.AccessibleDescription.Contains("查看全文"), "missing instructions for opening the terms");
+        Require(form.ClientRectangle.Contains(check.Bounds) && form.ClientRectangle.Contains(link.Bounds) &&
+            check.Right <= link.Left && check.Top < link.Bottom && link.Top < check.Bottom &&
+            link.Right <= cancel.Left, "consent or terms link overlaps another control");
+        // Match Choice.OnPaint's indicator inset and single-line label at the current scale.
+        int side = (int)Math.Round(17.0 * form.ClientSize.Width / 664);
+        var caption = TextRenderer.MeasureText(check.Text, check.Font, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        var notice = TextRenderer.MeasureText(link.Text, link.Font);
+        Require(caption.Width + side * 5 / 3 <= check.ClientSize.Width && caption.Height <= check.ClientSize.Height,
+            "consent text is clipped");
+        Require(notice.Width <= link.ClientSize.Width && notice.Height <= link.ClientSize.Height,
+            "terms link is clipped");
+    }
+
+    static void CheckConsentGate(WizardForm form, CheckBox check, Button next, bool agreed)
+    {
+        Require(form.Page == WizardForm.Step.Welcome && check.Checked == agreed && next.Enabled == agreed &&
+            form.AcceptButton == (agreed ? next : null), "consent state disagrees with navigation or Enter");
+        if (agreed) return;
+        InvokeClick(next);
+        Require(form.Page == WizardForm.Step.Welcome && !check.Checked && !next.Enabled && form.AcceptButton == null,
+            "unchecked navigation bypassed the notice");
+    }
+
+    static void Acknowledge(WizardForm form, string prefix)
+    {
+        var check = Find<CheckBox>(form, ConsentText);
+        var link = Find<LinkLabel>(form, NoticeLink);
+        var next = Find<Button>(form, "下一步");
+        Require(check != null && check.Enabled && check.TabStop && check.AccessibleName == ConsentText + NoticeLink &&
+            link != null && link.Enabled && link.TabStop && next != null, "missing consent, terms link or next button");
+        CheckConsentLayout(form, check, link);
+        CheckConsentGate(form, check, next, false);
+        if (prefix != null)
+        {
+            using (var dialog = form.CreateNoticeDialog())
+            {
+                var title = Find<Label>(dialog, "使用规范");
+                var last = Find<Label>(dialog, "担保与责任");
+                Require(title != null && last != null && Find<Label>(dialog, "用途与立场") != null &&
+                    Find<Label>(dialog, "责任限制") != null &&
+                    Find<Label>(dialog, "兼容性与封号风险") != null && dialog.CancelButton != null,
+                    "incomplete notice or missing close action");
+                var viewport = (Panel)title.Parent;
+                Require(Find<Label>(dialog, "责任限制").Top < viewport.Height &&
+                    viewport.AccessibleDescription.Contains("在适用法律允许的最大范围内"),
+                    "liability clause must be prominent and accessible");
+                Require(NoticeContains(viewport, "法律规定不得免除或限制的责任") &&
+                    NoticeContains(viewport, "虚拟财产损失") &&
+                    NoticeContains(viewport, "在适用法律允许的最大范围内") &&
+                    NoticeContains(viewport, "由用户依法自行承担"), "missing responsibility or liability terms");
+                Realize(dialog);
+                // A hidden viewport needs CreateControl(ignoreVisible: true), not
+                // just a handle, before WinForms honors AutoScrollPosition.
+                typeof(Control).GetMethod("CreateControl", BindingFlags.NonPublic | BindingFlags.Instance,
+                    null, new[] { typeof(bool) }, null).Invoke(viewport, new object[] { true });
+                Capture(dialog, prefix + "-notice");
+                var press = typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                press.Invoke(dialog.ActiveControl, new object[] { new KeyEventArgs(Keys.PageDown) });
+                Require(viewport.AutoScrollPosition.Y < 0, "Page Down did not scroll the terms");
+                press.Invoke(dialog.ActiveControl, new object[] { new KeyEventArgs(Keys.End) });
+                foreach (Control item in viewport.Controls)
+                    if (item is Label)
+                        Require(item.Left >= 0 && item.Right <= viewport.ClientSize.Width &&
+                            item.Bottom <= viewport.ClientSize.Height, "unreachable notice text: " + item.Text);
+                Capture(dialog, prefix + "-notice-end");
+                press.Invoke(dialog.ActiveControl, new object[] { new KeyEventArgs(Keys.Home) });
+                Require(title.Top == 0, "cannot return to the start of the notice");
+            }
+            CheckConsentGate(form, check, next, false);
+        }
+        check.Checked = true;
+        CheckConsentGate(form, check, next, true);
+        check.Checked = false;
+        CheckConsentGate(form, check, next, false);
+        check.Checked = true;
+        CheckConsentGate(form, check, next, true);
+        if (prefix != null) Capture(form, prefix + "-acknowledged");
     }
 
     static void Wait(WizardForm form)
@@ -67,6 +170,23 @@ internal static class WizardTest
 
     static void Animation(bool exportFrames)
     {
+        Require(WelcomeMotion.LeftLine == "马虽羞涩" && WelcomeMotion.RightLine == "言语犀利",
+            "welcome slogan or column order changed");
+        for (int row = 0; row < WelcomeMotion.LeftLine.Length; row++)
+        {
+            float prior = 0;
+            for (int t = 0; t <= WelcomeMotion.Duration; t += 10)
+            {
+                float progress = WelcomeMotion.SloganProgress(t, row);
+                Require(progress >= prior && progress <= 1, "slogan must move and fade in without reversing");
+                if (progress > 0) Require(WelcomeMotion.At(t).Left > -.25, "slogan starts before the horse clears it");
+                prior = progress;
+            }
+            float half = WelcomeMotion.SloganProgress(850, row);
+            Require(half > 0 && half < 1 && prior == 1 && WelcomeMotion.SloganProgress(15000, row) == 1,
+                "slogan must fade gradually and hold the final pose");
+        }
+        Console.WriteLine("PASS welcome slogan, entrance timing, monotonic fade and stationary final columns");
         int peaks = 0, previous = 0;
         var last = WelcomeMotion.At(0);
         Require(last.Left < -.8 && last.Opacity == 0, "Welcome must enter from the left");
@@ -92,6 +212,7 @@ internal static class WizardTest
             }
             now = WelcomeMotion.Entrance + 330;
             Capture(form, "install-laugh");
+            Acknowledge(form, null);
             Click(form, "下一步");
             Require(form.Page == WizardForm.Step.Options, "Animation blocked navigation");
         }
@@ -104,8 +225,9 @@ internal static class WizardTest
         using (var release = new ManualResetEventSlim())
         using (var form = new WizardForm(remove))
         {
-            int runs = 0;
+            int runs = 0, tutorials = 0;
             form.Initialize(remove || upgrade ? "0.6" : "", true, upgrade, true, "");
+            form.OpenTutorial = delegate { ++tutorials; };
             form.Apply = delegate(WizardOptions choices, Action<int,string> progress) {
                 Interlocked.Increment(ref runs);
                 progress(47, "正在检查输入法…");
@@ -114,10 +236,26 @@ internal static class WizardTest
             if (!remove)
             {
                 Require(form.Page == WizardForm.Step.Welcome, "missing welcome");
+                Require(form.AccessibleDescription == "马虽羞涩，言语犀利", "missing accessible slogan");
                 Capture(form, prefix + "-welcome");
+                Acknowledge(form, prefix);
                 Click(form, "下一步");
+                Require(form.Page == WizardForm.Step.Options, "consent did not unlock " + prefix);
+                Click(form, "上一步");
+                var check = Find<CheckBox>(form, ConsentText);
+                var next = Find<Button>(form, "下一步");
+                CheckConsentGate(form, check, next, true);
+                check.Checked = false;
+                CheckConsentGate(form, check, next, false);
+                check.Checked = true;
+                CheckConsentGate(form, check, next, true);
+                Click(form, "下一步");
+                Console.WriteLine("PASS " + prefix + " notice contents, consent layout, opt-in, withdrawal and back navigation");
             }
+            else Require(Find<CheckBox>(form, ConsentText) == null && Find<LinkLabel>(form, NoticeLink) == null,
+                "uninstall must not require consent");
             Require(form.Page == WizardForm.Step.Options, "missing options");
+            Require(form.AccessibleDescription == "", "slogan escaped the welcome page");
             Capture(form, prefix + "-options");
             if (remove)
             {
@@ -162,8 +300,71 @@ internal static class WizardTest
             finally { release.Set(); }
             Wait(form);
             Require(runs == 1 && form.Page == WizardForm.Step.Done && form.ExitCode == 0, "worker completion");
+            var tutorial = Find<CheckBox>(form, TutorialText);
+            Require(tutorials == 0 && form.CancelButton == null, "only Finish may launch the tutorial");
+            if (remove) Require(tutorial == null, "tutorial offered after removal");
+            else Require(tutorial != null && tutorial.Checked == !upgrade && tutorial.Enabled && tutorial.TabStop &&
+                tutorial.AccessibleDescription == "推荐" &&
+                form.ClientRectangle.Contains(tutorial.Bounds) && tutorial.Right < Find<Button>(form, "完成").Left,
+                "incorrect tutorial option or default");
             Capture(form, prefix + "-done");
+            Click(form, "完成");
+            Require(tutorials == (!remove && !upgrade ? 1 : 0), "incorrect default launch after " + prefix);
         }
+    }
+
+    static void TutorialChoices()
+    {
+        foreach (string action in new[] { "skip", "opt-in", "close", "escape", "elevated", "launch-error", "upgrade-error" })
+        using (var form = new WizardForm(false))
+        {
+            bool upgrade = action == "opt-in" || action == "upgrade-error";
+            int opened = 0;
+            form.Initialize(upgrade ? "0.7" : "", true, false, false, "");
+            if (action != "elevated") form.OpenTutorial = delegate {
+                ++opened;
+                if (action == "launch-error") throw new InvalidOperationException();
+            };
+            form.Apply = delegate {
+                if (action == "upgrade-error") throw new InvalidOperationException("模拟升级失败");
+            };
+            Acknowledge(form, null);
+            Click(form, "下一步");
+            Click(form, "下一步");
+            Require(Find<CheckBox>(form, TutorialText) == null, "tutorial offered before success");
+            Click(form, upgrade ? "开始升级" : "开始安装");
+            Wait(form);
+            var option = Find<CheckBox>(form, TutorialText);
+            if (action == "upgrade-error")
+            {
+                Require(form.Page == WizardForm.Step.Error && option == null, "tutorial offered after failed upgrade");
+                Click(form, "关闭");
+            }
+            else
+            {
+                Require(form.Page == WizardForm.Step.Done && opened == 0, "tutorial started early");
+                if (action == "elevated")
+                {
+                    Require(option == null, "elevated tutorial launch");
+                    Capture(form, "install-manual-tutorial");
+                }
+                if (action == "skip" || action == "opt-in") option.Checked = action == "opt-in";
+                if (action == "close") form.Close();
+                else if (action == "escape")
+                    typeof(WizardForm).GetMethod("ProcessDialogKey", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(form, new object[] { Keys.Escape });
+                else Click(form, "完成");
+                if (action == "launch-error")
+                {
+                    Require(form.Page == WizardForm.Step.Done && form.ExitCode == 0 &&
+                        Find<CheckBox>(form, TutorialText) == null, "tutorial failure changed installation status");
+                    Capture(form, "tutorial-unavailable");
+                    Click(form, "完成");
+                }
+            }
+            Require(opened == (action == "opt-in" || action == "launch-error" ? 1 : 0), "wrong launch count: " + action);
+        }
+        Console.WriteLine("PASS tutorial defaults, opt-in/out, close, Escape, elevated fallback and failures");
     }
 
     static void Safeguards()
@@ -180,17 +381,23 @@ internal static class WizardTest
         using (var form = new WizardForm(false))
         {
             form.Initialize("", false, true, false, "");
+            Acknowledge(form, null);
             Click(form, "下一步");
             Require(!Find<CheckBox>(form, "安装推荐词库").Enabled &&
                 !form.Choices.Recommended, "reinstall would overwrite personal words");
             Click(form, "下一步");
             Require(Find<Label>(form, "下载并安装 0.18.0") != null, "missing host was not disclosed");
+            int tutorials = 0;
+            form.OpenTutorial = delegate { ++tutorials; };
             form.Apply = delegate { throw new InvalidOperationException("模拟失败"); };
             Click(form, "开始安装");
             Wait(form);
             Require(form.Page == WizardForm.Step.Error && form.ExitCode != 0 &&
                 Find<Label>(form, "模拟失败") != null, "failed operation reported success");
             Capture(form, "failure");
+            Require(Find<CheckBox>(form, TutorialText) == null, "tutorial offered after failed installation");
+            Click(form, "关闭");
+            Require(tutorials == 0, "tutorial launched after failed installation");
         }
     }
 
@@ -279,6 +486,7 @@ internal static class WizardTest
             Journey(false, false);
             Journey(false, true);
             Journey(true, false);
+            TutorialChoices();
             Safeguards();
             Package("installer/马头输入法.txt", false);
             Package("nested/../invalid.txt", true);

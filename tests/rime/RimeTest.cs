@@ -452,11 +452,32 @@ internal static class RimeTest
     private static void CheckSingleRecommendation(IntPtr id)
     {
         RimeSetProperty(id, "client_app", "League of Legends.exe");
-        Spell(id, "nijialirenshentijiankang");
+        const string spelling = "nijialirenshentijiankang", rewrite = "你+里人身体健康";
+        Spell(id, spelling);
         var items = MenuTexts(id, true, 2, 1);
-        Require(items.Length == 6 && items[0] == "你家里人身体健康" && items[2] == "你加里仁身体健康" &&
+        Require(items.Length == 6 && items[0] == "你家里人身体健康" && items[2] == rewrite &&
                 items.Distinct().Count() == 6, "Wrong recommended rule: " + string.Join(", ", items));
-        SegmentKey(id, '3', "你加里仁身体健康");
+        SegmentKey(id, '1', items[0]);
+        Spell(id, spelling);
+        SegmentKey(id, '3');
+        Require(MenuTexts(id, false).SequenceEqual(new[] { rewrite }), "Missing four-piece confirmation.");
+        SegmentKey(id, ' ', rewrite);
+        foreach (var app in new[] { "League of Legends.exe", "notepad.exe" })
+        {
+            RimeSetProperty(id, "client_app", app);
+            Spell(id, spelling);
+            SegmentKey(id, '3');
+            SegmentKey(id, Tab, "你");
+            foreach (var part in new[] { "+", "里人", "身体健康" })
+            {
+                SegmentKey(id, Return);
+                if (app != "notepad.exe") SegmentKey(id, Return); // reopen chat
+                SegmentKey(id, ' ', part);
+            }
+            SegmentKey(id, Return);
+            CheckIdleSpace(id);
+        }
+        Console.WriteLine("PASS original, whole rewrite and four preset pieces in game and Notepad");
         Spell(id, "xialumeishan");
         MenuTexts(id, false, 6, 0);
         SegmentKey(id, Escape);

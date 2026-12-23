@@ -58,7 +58,8 @@ namespace Matou
             var lines = text.Split('\n');
             Check(lines.Count(x => x.StartsWith("T\t")) == 1 && !lines.Any(x => x.StartsWith("P\t")) &&
                 lines.Count(x => x.StartsWith("W\t")) == 1 && lines.Contains("T\t你家里人身体健康\tnijialirenshentijiankang") &&
-                lines.Contains("W\t你家里人身体健康\t你加里仁身体健康"), "one recommended phrase, no segmentation");
+                lines.Contains("W\t你家里人身体健康\t你+里人身体健康\t你\t+\t里人\t身体健康"),
+                "one recommended phrase with four preset segments");
             Check(lines.Contains("N\t2") && store.Load().Contains("\"normalCount\":2"), "normal candidates default to two");
 
             string fixture = Fixture();
@@ -132,6 +133,33 @@ namespace Matou
             var root = (Fields)serializer.DeserializeObject(ProfileCodec.Initial(true));
             string json = Path.Combine(folder, "matou-profile.json");
             var original = ((object[])root["records"])[0];
+            var earlier = new {
+                word="你家里人身体健康", group=2, py="nijialirenshentijiankang", @protected=false,
+                items=new[] { new { text="你加里仁身体健康", cuts=new int[0], enabled=false, grid=(object)null } }
+            };
+            var extra = new { word="保留", group=2, py="baoliu", @protected=false, items=new object[0] };
+            root["records"] = new object[] { extra, earlier };
+            root["normalCount"] = 4;
+            var prior = serializer.Serialize(root);
+            store.Save(prior);
+            Check(store.Load() == prior, "ordinary reads do not change the previous example");
+            store.Initialize(false);
+            root["records"] = new object[] { extra, original };
+            var revised = serializer.Serialize(root);
+            Check(store.Load() == revised, "update only the old example and retain ordering and settings");
+            store.Initialize(true);
+            Check(store.Load() == revised && File.ReadAllText(json + ".bak") == prior,
+                "repeat upgrade preserves previous example backup");
+            foreach (var edit in new[] {
+                prior.Replace("你加里仁身体健康","你家里人很健康"),
+                prior.Replace("\"cuts\":[]","\"cuts\":[4]").Replace("\"enabled\":false","\"enabled\":true"),
+                prior.Replace("推荐词库","我的示例")
+            })
+            {
+                store.Save(edit);
+                store.Initialize(true);
+                Check(store.Load() == edit, "keep a personalized previous example or renamed library");
+            }
             root.Remove("normalCount");
             root["records"] = new object[0];
             var empty = serializer.Serialize(root);

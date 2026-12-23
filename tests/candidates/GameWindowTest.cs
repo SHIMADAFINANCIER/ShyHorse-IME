@@ -36,8 +36,8 @@ internal static class GameWindowTest
         var longMenu = new CandidateMenu(new string('a', 512), new[] {
             new CandidateRow("W", new string('家', 1536), ""),
             new CandidateRow("P", "你家", new string('a', 512)),
-            new CandidateRow("S", "你加", "li ren shen ti jian kang"),
-            new CandidateRow("R", "你加里仁身体健康", "")
+            new CandidateRow("S", "你+", "li ren shen ti jian kang"),
+            new CandidateRow("R", "你+里人身体健康", "")
         });
         Require(CandidateOptions.Parse("{}").NormalCount == 2 && PanelContext.Sample.Rows[2].Kind == "F",
             "the old profile must keep the default two normal choices");
@@ -60,7 +60,7 @@ internal static class GameWindowTest
                 for (int i = 1; i < sample.Rows.Length; ++i)
                 {
                     var row = sample.Rows[i];
-                    Require(i == n ? row.Kind == "F" && row.Text == "你加里仁身体健康" && row.Tail == "" :
+                    Require(i == n ? row.Kind == "F" && row.Text == "你+里人身体健康" && row.Tail == "" :
                         (row.Kind == "P" || row.Kind == "N") && row.Tail != "" && sample.Spelling.EndsWith(row.Tail),
                         "incorrect rewrite or fallback at normalCount=" + n + ", index=" + i);
                 }
@@ -122,15 +122,15 @@ internal static class GameWindowTest
         Require(config.X == 89 && config.Y == 7 && !config.General[0] && config.General[1] &&
             !config.General[2] && !config.General[3], "saved options");
         Require(config.Keys[1] == "Ctrl+空格" && config.Keys[4] == "Shift+Esc", "localized key labels");
-        string confirm = "P\tconfirm\t2\t2\t你加里仁 ｜ 身体健康\t你加里仁身体健康";
+        string confirm = "P\tconfirm\t4\t4\t你｜+｜里人｜身体健康\t你+里人身体健康";
         var lines = PanelContext.Readout(SegmentProgress.Parse(confirm), config);
         Require(lines[2].Contains("F9 分段") && lines[3].Contains("F7撤销") && lines[3].Contains("Shift+Esc"),
             "configured confirm keys");
-        Require(PanelContext.Readout(SegmentProgress.Parse("P\tready\t2\t2\t身体健康\t"), config)[3].Contains("F8"),
+        Require(PanelContext.Readout(SegmentProgress.Parse("P\tready\t2\t4\t+\t"), config)[3].Contains("F8"),
             "configured next key");
-        Require(PanelContext.Readout(SegmentProgress.Parse("P\tpick\t1\t2\tshen ti jian kang\t你加里仁"), config)[2] == "",
+        Require(PanelContext.Readout(SegmentProgress.Parse("P\tpick\t3\t4\tshen ti jian kang\t你｜+｜里人"), config)[2] == "",
             "hide remaining spelling in progress");
-        string[] texts = { "你家里人身体健康", "你加里仁身体健康" }, labels = { "正常整句", "整句替写" };
+        string[] texts = { "你家里人身体健康", "你+里人身体健康" }, labels = { "正常整句", "整句替写" };
         var expected = CandidatePreview.Render(PanelContext.Sample.Spelling, texts, labels, 1);
         var classic = CandidatePreview.RenderProgress(confirm);
         CandidatePreview.Options = config;
@@ -163,6 +163,22 @@ internal static class GameWindowTest
         foreach (var screen in new[] { new Size(200,360), new Size(640,360), new Size(1280,720),
             new Size(1920,1080), new Size(3440,1440), new Size(3840,2160) }) Layout(screen);
         Console.WriteLine("PASS custom keys, preview images and two independent panels at percentage anchors");
+    }
+
+    static void TrayCommands()
+    {
+        int editor = 0, guide = 0;
+        using (var menu = new ContextMenuStrip())
+        {
+            PanelContext.AddSettingsCommands(menu, delegate { ++editor; }, delegate { ++guide; });
+            Require(menu.Items[0].Name == "settings" && menu.Items[1].Name == "tutorial" &&
+                menu.Items[1].Text == "新手教程", "tutorial must follow Settings in the tray");
+            menu.Items["tutorial"].PerformClick();
+            Require(editor == 0 && guide == 1, "tutorial opens the regular editor");
+            menu.Items["settings"].PerformClick();
+            Require(editor == 1 && guide == 1, "Settings opens the tutorial");
+        }
+        Console.WriteLine("PASS independent tray commands for Settings and Tutorial");
     }
 
     static void TraySwitches()
@@ -213,6 +229,7 @@ internal static class GameWindowTest
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
             PreviewMenus();
             Settings();
+            TrayCommands();
             TraySwitches();
             var stages = new[] {
                 Readout("P\tpick\t1\t2\twangwei\t我是"),

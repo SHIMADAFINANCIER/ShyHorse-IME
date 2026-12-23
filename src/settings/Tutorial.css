@@ -1,0 +1,193 @@
+/* 新手教程共用顶栏 */
+#shy-dict-studio #guide {
+  display:flex;flex-direction:column;min-height:100vh;max-width:1180px;margin:auto;
+  box-sizing:border-box;border:1px solid #967948;background:var(--libInk);
+  color:var(--libWhite);font:15px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif;
+}
+#guide[hidden],#guide [hidden] {display:none!important}
+#guide :is(.guide-top,.guide-intro) * {box-sizing:border-box}
+#guide .guide-top {
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
+  padding:0 19px;gap:12px;border-bottom:1px solid #7e6943;
+  background:linear-gradient(92deg,#0b2431,#061824 72%);
+}
+#guide .guide-top h1 {
+  display:flex;align-items:center;gap:9px;margin:0;white-space:nowrap;
+  font-size:18px;font-weight:600;letter-spacing:.5px;
+}
+#guide .guide-top h1::before {
+  content:"";width:34px;height:34px;background:var(--logo) center/contain no-repeat;
+}
+#guide .guide-steps {
+  display:flex;align-self:stretch;align-items:center;justify-content:center;
+  gap:clamp(18px,4vw,48px);list-style:none;margin:0;padding:0;counter-reset:guide-step;
+}
+#guide .guide-steps li {
+  display:flex;align-items:center;justify-content:center;gap:8px;position:relative;
+  min-height:60px;white-space:nowrap;color:var(--libMute);counter-increment:guide-step;
+}
+#guide .guide-steps li::before {
+  content:counter(guide-step);font:600 15px Georgia,serif;color:#bfa979;
+}
+#guide .guide-steps li.current {
+  color:#fff0cc;font-weight:600;box-shadow:inset 0 -2px #d5b266;
+  background:linear-gradient(transparent,#16313a);
+}
+#guide .guide-steps li.current::before {color:var(--libCyan)}
+#guide .guide-steps li.current::after {
+  content:"";position:absolute;bottom:-3px;width:7px;height:7px;left:calc(50% - 3.5px);
+  transform:rotate(45deg);background:#debd73;
+}
+#guide :is([data-skip],[data-begin]) {
+  cursor:pointer;font:inherit;color:var(--libGold);border:1px solid #876f43;
+  padding:5px 13px;background:transparent;white-space:nowrap;
+}
+#guide [data-skip] {justify-self:end;font-size:14px}
+#guide [data-begin] {
+  display:inline-flex;align-items:center;gap:19px;min-height:43px;margin-top:27px;
+  padding:6px 20px;font-weight:600;color:#f4d99e;border-color:#b19358;
+  background:linear-gradient(#26363a,#14242c);
+}
+#guide :is([data-skip],[data-begin]):hover {color:#fff0cf;background:#103642;border-color:#d8b56c}
+#guide :is([data-skip],[data-begin]):focus-visible {outline:2px solid var(--libCyan);outline-offset:2px}
+
+/* 托盘菜单为原生截图，指针尖端落在「设置」行中央。 */
+#guide .guide-intro {
+  display:grid;flex:1;align-content:center;justify-content:center;align-items:center;
+  grid-template-columns:min(32vw,252px) minmax(0,min(40vw,340px));
+  gap:clamp(24px,8vw,94px);padding:24px 20px;
+  background:radial-gradient(ellipse 48% 72% at 32% 50%,#0a2b38,transparent);
+}
+#guide .guide-tray {margin:0;position:relative;user-select:none;pointer-events:none}
+#guide .guide-tray img {
+  width:100%;height:auto;display:block;box-shadow:0 12px 26px #0006;
+}
+#guide .guide-pointer {
+  position:absolute;left:46%;top:18%;width:10%;height:auto;filter:drop-shadow(1px 2px 2px #0008);
+}
+#guide .guide-taskbar {
+  display:flex;align-items:center;justify-content:center;gap:11px;
+  margin:7px auto 0;height:42px;color:#c2d4d7;font-size:14px;
+  border-top:1px solid #41565a;background:linear-gradient(90deg,transparent,#112c38 30% 70%,transparent);
+}
+#guide .guide-taskbar span {
+  width:40px;height:36px;border:1px solid #54c3c1;
+  background:var(--logo) center/26px no-repeat #124350;
+}
+#guide .guide-copy h2 {
+  font-size:clamp(21px,3vw,29px);font-weight:600;line-height:1.35;margin:0 0 21px;
+}
+#guide .guide-copy p {margin:10px 0 0;color:#bacbcc;font-size:16px;line-height:1.85;text-wrap:balance}
+#guide .guide-copy strong {font-weight:600;color:#eac985;white-space:nowrap}
+@media (max-width:700px) {
+  #guide .guide-top {grid-template-columns:1fr auto;padding:5px 12px 0;gap:0}
+  #guide .guide-top h1 {font-size:16px}
+  #guide .guide-top h1::before {width:27px;height:27px}
+  #guide [data-skip] {padding:4px 10px;font-size:13px}
+  #guide .guide-steps {grid-column:1/-1;grid-row:2;justify-content:space-evenly;gap:4px}
+  #guide .guide-steps li {font-size:13px;min-height:37px;gap:5px}
+  #guide .guide-intro {grid-template-columns:36% minmax(0,1fr);gap:5%;padding:16px 4%}
+  #guide .guide-copy h2 {font-size:clamp(17px,3.8vw,22px);margin-bottom:10px}
+  #guide .guide-copy p {line-height:1.6;font-size:clamp(13px,2.7vw,15px);margin-top:7px}
+  #guide [data-begin] {min-height:36px;gap:10px;margin-top:14px;font-size:14px;padding:5px 14px}
+}
+@media (max-width:540px) and (min-height:570px) {
+  #guide .guide-intro {grid-template-columns:1fr;gap:18px;padding:14px}
+  #guide .guide-tray {width:min(32vh,230px);justify-self:center}
+  #guide .guide-copy {max-width:308px;justify-self:center;text-align:center}
+  #guide .guide-copy h2 {font-size:21px}
+  #guide .guide-copy p {font-size:14px;text-wrap:balance}
+}
+@media (max-height:440px) {
+  #guide .guide-intro {grid-template-columns:min(36%,46vh) minmax(0,min(59%,340px));gap:5%;padding-block:10px}
+  #guide .guide-copy h2 {font-size:clamp(17px,3.5vw,22px);margin-bottom:9px}
+  #guide .guide-copy p {line-height:1.55;font-size:clamp(13px,2.5vw,15px);margin-top:6px}
+  #guide [data-begin] {margin-top:12px;min-height:35px}
+  #guide .guide-taskbar {height:33px;margin-top:4px}
+  #guide .guide-taskbar span {width:34px;height:29px;background-size:23px}
+}
+
+
+/* 练习直接使用词条编辑器与本地试打区，每次只显示当前操作所需的控件。 */
+#guide .guide-task {padding:clamp(18px,5vh,54px) 16px 20px;text-align:center}
+#guide .guide-instruction {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;min-height:42px}
+#guide .guide-instruction h2 {margin:0;color:#fff0ce;font-size:clamp(18px,2.4vw,24px);line-height:1.35;text-wrap:balance;overflow-wrap:anywhere}
+#guide .guide-note {margin:9px auto 0;font-size:15px;color:#b0c7ca;text-wrap:balance}
+#guide :is([data-fill],.guide-actions button) {font:inherit;color:#e8cb8f;cursor:pointer;padding:6px 15px;border:1px solid #917341;background:linear-gradient(#23383c,#11222b)}
+#guide :is([data-fill],.guide-actions button):hover {color:#fff2cb;background:#143c47}
+#guide .guide-example {display:flex;justify-content:center;gap:16px;align-items:center;flex-wrap:wrap;margin:24px auto 16px;font-size:clamp(16px,2.3vw,23px);color:#b29863;font-weight:600}
+#guide .guide-example span:first-child {color:#a5e372}
+#guide .guide-example span:last-child {color:#ff9286}
+#guide .guide-actions {margin:14px auto 30px;display:flex;gap:14px}
+#guide .guide-actions [data-finish] {border-color:#52c7c0;color:#8de8e3;background:#0c3740;min-width:106px}
+#shy-dict-studio #guide .lib-editor {margin:6px auto 22px;width:min(95%,990px)}
+#shy-dict-studio #guide:is([data-mode=text],[data-mode=chat]) .lib-editor {width:min(94%,820px)}
+#guide[data-mode=text] .guide-task {padding-top:clamp(18px,14vh,134px)}
+#guide #studio-pair .mp :is(header,.meta-extra,.entry-issue,.review,.sequence,.switch input,[data-all],[data-none]) ,
+#guide #studio-pair .mp .meta-controls label:first-child,
+#guide[data-mode=text] .mp footer,
+#guide[data-mode=grid] .mp .arena,
+#guide[data-mode=chat] .mp :is(.upper,footer,.preview) {display:none!important}
+#guide #studio-pair .mp .meta-controls {grid-template-columns:repeat(2,minmax(0,1fr))}
+#guide #studio-pair .mp .new-entry {padding:clamp(16px,3vw,32px)}
+#guide #studio-pair .mp .new-entry label {font-size:16px}
+#guide #studio-pair .mp .new-entry .meta-bottom small {font-size:14px}
+#guide #studio-pair .mp .new-entry input {font-size:18px}
+#guide #studio-pair .mp .guide-target {outline:2px solid #58e2d5;outline-offset:2px;box-shadow:0 0 14px #49cbba40}
+#guide #studio-pair .mp .guide-source:not([aria-pressed=true]) {background:#183e48;box-shadow:inset 0 -2px var(--tone);cursor:grab}
+#guide #studio-pair .mp .lower {display:block}
+#guide #studio-pair .mp .upper {padding-block:18px}
+#guide #studio-pair .mp .board {--box:47px}
+#guide #studio-pair .mp .notice {margin:8px auto 10px}
+#guide #studio-pair .mp .preview {display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px}
+#guide #studio-pair .mp .sectiontitle {margin:0}
+#guide #studio-pair .mp .preview h3 {display:none}
+#guide #studio-pair .mp .cuts {grid-column:1/-1;pointer-events:none}
+#guide #studio-pair .mp .switch {cursor:default}
+#guide #studio-pair .mp .arena {border:0;background:#04141e}
+#guide #studio-pair .mp .stage {min-height:clamp(236px,39vh,348px);gap:12px;background:radial-gradient(ellipse farthest-corner at 25% 95%,#0d3040,#03111b)}
+#guide #studio-pair .mp .stage .sent {padding-left:4%;gap:6px}
+#guide #studio-pair .mp .arena .stage .sent div {display:flex;font-size:17px;align-items:center;gap:12px}
+#guide #studio-pair .mp .sent small {font-size:15px}
+#guide #studio-pair .mp .chat {padding:10px 15px}
+#guide #studio-pair .mp .chat span {font-size:17px;border-right:1px solid #35677a;padding-right:14px}
+#guide #studio-pair .mp .chat input {font-size:19px;letter-spacing:.5px}
+#guide #studio-pair .mp .chat input:focus {outline:0}
+#guide #studio-pair .mp .guide-plan {color:#f5e2b4;font-size:clamp(17px,2.8vw,25px);text-align:center}
+#guide #studio-pair .mp .guide-plan::before {display:block;content:"刚刚保存的四段";color:#8ccac8;font-size:15px;margin-bottom:11px}
+#guide #studio-pair .mp .chat input::placeholder {font-size:15px}
+#guide #studio-pair .mp .keys button {min-height:56px}
+#guide #studio-pair .mp .keys kbd {font-size:17px}
+#guide #studio-pair .mp .guide-laugh {width:min(138px,24vh);height:auto;animation:guide-nod .66s ease-in-out 2}
+#guide #studio-pair .mp .arena .stage:has(.sent.complete) {flex-direction:row;align-items:center}
+@keyframes guide-nod {0%,100% {transform:translateY(0)} 55% {transform:translateY(6px) rotate(-4deg)}}
+@media (prefers-reduced-motion: reduce) {#guide #studio-pair .mp .guide-laugh {animation:none}}
+@media (max-width:670px) {
+  #guide #studio-pair .mp .meta-controls {grid-template-columns:1fr}
+  #guide #studio-pair .mp .sources {grid-template-columns:1fr}
+  #guide #studio-pair .mp .letters button {min-width:21px}
+  #guide #studio-pair .mp .board {grid-template-columns:auto}
+  #guide #studio-pair .mp .adjust {display:flex;justify-content:space-around;order:-1}
+  #guide #studio-pair .mp .adjust span {display:inline}
+  #guide #studio-pair .mp .adjust .green span::before {content:"绿格 "}
+  #guide #studio-pair .mp .adjust .red span::before {content:"红格 "}
+  #guide #studio-pair .mp .slots {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #guide #studio-pair .mp .cell .target {padding:5px;font-size:13px}
+  #guide #studio-pair .mp .cell .remove {top:-4px;right:-4px}
+  #guide #studio-pair .mp .cut {min-width:14px}
+  #guide #studio-pair .mp .token span {min-width:17px;font-size:16px}
+  #guide #studio-pair .mp .preview {gap:8px}
+  #guide #studio-pair .mp .chat input {font-size:15px;letter-spacing:0}
+  #guide .guide-task {padding:16px 10px 12px}
+  #guide .guide-note {font-size:13px}
+  #guide .guide-example {gap:6px}
+}
+@media (max-height:690px) {
+  #guide .guide-task,#guide[data-mode=text] .guide-task {padding-block:14px 9px}
+  #guide .guide-instruction {min-height:32px}
+  #guide .guide-example {margin:10px auto}
+  #guide .guide-note {margin-top:4px}
+  #guide #studio-pair .mp .stage {min-height:190px}
+  #guide #studio-pair .mp .snap img {max-height:215px}
+  #guide #studio-pair .mp .arena .stage:has(.sent.complete) {min-height:140px}
+}

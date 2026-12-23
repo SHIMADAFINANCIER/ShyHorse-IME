@@ -32,6 +32,7 @@ namespace Mafu.Setup
                             if (form.IsDisposed) return;
                             form.Initialize(backend.InstalledVersion, backend.HasWeasel, backend.HasUserData,
                                 backend.CanRemoveHost, backend.HostReason);
+                            if (backend.CanStartTutorial) form.OpenTutorial = backend.StartTutorial;
                             form.Apply = delegate(WizardOptions options, Action<int, string> progress) {
                                 if (remove)
                                 {
@@ -70,12 +71,15 @@ namespace Mafu.Setup
         internal Step Page { get; private set; }
         internal int ExitCode { get; private set; }
         internal Action<WizardOptions, Action<int, string>> Apply;
+        internal Action OpenTutorial;
         internal readonly WizardOptions Choices = new WizardOptions();
 
         static readonly bool Contrast = SystemInformation.HighContrast;
         static readonly Color Surface = ColorOf(0x04141E, SystemColors.Window);
         static readonly Color Raised = ColorOf(0x081C28, SystemColors.Window);
         static readonly Color Gold = ColorOf(0xE2C17F, SystemColors.WindowText);
+        static readonly Color SloganLight = ColorOf(0xFFE8B4, SystemColors.WindowText);
+        static readonly Color SloganShade = ColorOf(0xC19148, SystemColors.WindowText);
         static readonly Color Ivory = ColorOf(0xF7EACE, SystemColors.WindowText);
         static readonly Color Muted = ColorOf(0xACBEC2, SystemColors.WindowText);
         static readonly Color Cyan = ColorOf(0x73D9D2, SystemColors.WindowText);
@@ -88,6 +92,12 @@ namespace Mafu.Setup
         readonly float scale;
         readonly Panel body = new Panel { AutoScroll = true };
         readonly Button cancel, previous, next;
+        readonly Choice acknowledged;
+        Choice tutorial;
+        readonly LinkLabel noticeLink;
+        const string NoticeTitle = "使用须知与免责声明";
+        const string ConsentText = "我已阅读、理解并同意";
+        const int StepTop = 86, StepDiameter = 23, FooterTop = 449;
         readonly Bitmap logo;
         readonly Timer animation = new Timer { Interval = 16 };
         readonly Stopwatch elapsed = new Stopwatch();
@@ -95,7 +105,7 @@ namespace Mafu.Setup
         WelcomeMotion welcome;
         readonly Icon logoIcon;
         readonly List<Font> fonts = new List<Font>();
-        readonly Font regular, hint, option, headline, hero, banner, active, number;
+        readonly Font regular, hint, option, headline, hero, banner, active, number, slogan;
         readonly string release;
         bool hasHost, hasData, canRemoveHost;
         string installed, hostReason;
@@ -106,11 +116,35 @@ namespace Mafu.Setup
         string Verb { get { return remove ? "卸载" : Upgrade ? "升级" : "安装"; } }
         string Versions { get { return installed + "  →  " + release; } }
         int Px(int value) { return (int)Math.Round(value * scale); }
+        Rectangle WelcomeArea
+        {
+            get { return Rectangle.FromLTRB(1, Px(StepTop) + Px(StepDiameter) + 1, ClientSize.Width - 1, Px(FooterTop)); }
+        }
         Font Face(int size, bool bold)
         {
             var font = new Font("Microsoft YaHei UI", Px(size), bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             fonts.Add(font);
             return font;
+        }
+
+        Font SloganFace()
+        {
+            // KaiTi is optional on Windows. Keep the standard Chinese UI font
+            // as a fallback rather than allowing a silent Latin substitution.
+            if (!Contrast)
+            {
+                try
+                {
+                    using (var family = new FontFamily("KaiTi"))
+                    {
+                        var font = new Font(family, Px(39), FontStyle.Bold, GraphicsUnit.Pixel);
+                        fonts.Add(font);
+                        return font;
+                    }
+                }
+                catch (ArgumentException) { }
+            }
+            return Face(34, true);
         }
 
         internal WizardForm(bool removal, Func<long> previewTime = null)
@@ -136,7 +170,7 @@ namespace Mafu.Setup
             DoubleBuffered = true;
             animation.Tick += delegate {
                 if (elapsed.ElapsedMilliseconds >= WelcomeMotion.Duration) animation.Stop();
-                Invalidate(new Rectangle(1, Px(116), ClientSize.Width - 2, Px(269)));
+                Invalidate(WelcomeArea);
             };
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             using (var g = CreateGraphics())
@@ -155,24 +189,109 @@ namespace Mafu.Setup
             body.Bounds = new Rectangle(Px(32), Px(121), Px(600), Px(314));
             body.BackColor = Surface;
             Controls.Add(body);
+            if (!remove)
+            {
+                slogan = SloganFace();
+                acknowledged = new Choice {
+                    Text = ConsentText, AccessibleName = ConsentText + "《" + NoticeTitle + "》",
+                    AccessibleDescription = "按 Tab 移至条款链接，按 Enter 查看全文。勾选后才能继续。",
+                    Side = Px(17), BackColor = Raised, ForeColor = Gold, Font = regular,
+                    UseMnemonic = false, Cursor = Cursors.Hand, TabIndex = 0,
+                    Bounds = new Rectangle(Px(25), Px(465), Px(180), Px(36))
+                };
+                noticeLink = new LinkLabel {
+                    Text = "《" + NoticeTitle + "》", AccessibleName = "查看" + NoticeTitle,
+                    LinkColor = ColorOf(0x73D9D2, SystemColors.HotTrack), ActiveLinkColor = Gold,
+                    LinkBehavior = LinkBehavior.AlwaysUnderline, BackColor = Raised, Font = regular,
+                    TextAlign = ContentAlignment.MiddleLeft, TabIndex = 1, TabStop = true,
+                    Bounds = new Rectangle(acknowledged.Right, Px(465), Px(190), Px(36))
+                };
+                acknowledged.CheckedChanged += delegate { if (Page == Step.Welcome) UpdateWelcomeAction(); };
+                noticeLink.LinkClicked += delegate {
+                    using (var reader = CreateNoticeDialog()) reader.ShowDialog(this);
+                    acknowledged.Focus();
+                };
+                Controls.Add(acknowledged);
+                Controls.Add(noticeLink);
+            }
             cancel = Command("取消", false);
             previous = Command("上一步", false);
             next = Command("下一步", true);
+            // FlatStyle.Flat otherwise draws disabled text in black on dark blue.
+            next.Paint += delegate(object sender, PaintEventArgs e) {
+                if (next.Enabled || Contrast) return;
+                var r = next.ClientRectangle;
+                e.Graphics.Clear(Raised);
+                using (var pen = new Pen(Inner)) e.Graphics.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
+                Write(e.Graphics, next.Text, active, Muted, r, TextFormatFlags.HorizontalCenter);
+            };
             cancel.Click += delegate { Close(); };
             previous.Click += delegate { ShowPage(Page == Step.Options ? Step.Welcome : Step.Options); };
             next.Click += delegate {
+                if (!remove && !acknowledged.Checked &&
+                    (Page == Step.Welcome || Page == Step.Options || Page == Step.Confirm)) return;
                 switch (Page)
                 {
                     case Step.Welcome: ShowPage(Step.Options); break;
                     case Step.Options: ShowPage(Step.Confirm); break;
                     case Step.Confirm: RunConfirmed(); break;
-                    case Step.Done: case Step.Error: Close(); break;
+                    case Step.Done: Finish(); break;
+                    case Step.Error: Close(); break;
                 }
             };
             FormClosing += delegate(object sender, FormClosingEventArgs e) {
                 if (Page == Step.Working && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
             };
             ShowPage(Step.Checking);
+        }
+
+        void TutorialHint(string text)
+        {
+            Controls.Add(new Label {
+                Text = text, BackColor = Raised, ForeColor = Muted, Font = regular,
+                TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(Px(25), Px(453), Px(491), Px(58))
+            });
+        }
+
+        void TutorialOption()
+        {
+            if (OpenTutorial == null)
+            {
+                TutorialHint("从开始菜单打开「马头输入法游戏候选窗」，\r\n再右键托盘马头图标，选择「新手教程」。");
+                return;
+            }
+            tutorial = new Choice {
+                Text = "完成后打开新手教程", Checked = !Upgrade,
+                AccessibleDescription = "推荐", RecommendationFont = banner,
+                Side = Px(17), BackColor = Raised, ForeColor = Gold, Font = regular,
+                UseMnemonic = false, Cursor = Cursors.Hand, TabIndex = 0,
+                Bounds = new Rectangle(Px(25), Px(465), Px(230), Px(36))
+            };
+            Controls.Add(tutorial);
+        }
+
+        void Finish()
+        {
+            if (tutorial != null && tutorial.Checked)
+            {
+                try { OpenTutorial(); }
+                catch (Exception)
+                {
+                    // Installation already succeeded. Do not retry or report a failed install.
+                    tutorial.Dispose();
+                    tutorial = null;
+                    TutorialHint("教程未能打开。请右键托盘马头图标，选择「新手教程」。");
+                    return;
+                }
+            }
+            Close();
+        }
+
+        protected override bool ProcessDialogKey(Keys keyData)
+        {
+            // Escape dismisses the wizard without accepting the optional launch.
+            if (Page == Step.Done && keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessDialogKey(keyData);
         }
 
         protected override void Dispose(bool disposing)
@@ -198,6 +317,7 @@ namespace Mafu.Setup
             canRemoveHost = allowed && weasel;
             hostReason = reason;
             Choices.Recommended = !hasData;
+            if (!remove) acknowledged.Checked = false;
             ShowPage(remove ? Step.Options : Step.Welcome);
         }
 
@@ -247,6 +367,105 @@ namespace Mafu.Setup
             return button;
         }
 
+        // Reading the notice never opts the user in. No profile or registry writes.
+        internal Form CreateNoticeDialog()
+        {
+            var dialog = new Form {
+                Text = "马头输入法 · " + NoticeTitle, Icon = logoIcon, Font = regular,
+                AutoScaleMode = AutoScaleMode.None, StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false,
+                MinimizeBox = false, MaximizeBox = false, BackColor = Surface, ForeColor = Ivory,
+                ClientSize = new Size(Px(620), Px(492))
+            };
+            var title = new Label {
+                Text = NoticeTitle, Font = headline, ForeColor = Ivory,
+                Bounds = new Rectangle(Px(26), Px(12), Px(568), Px(40)),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            var text = new Panel {
+                AccessibleName = NoticeTitle + "全文", AutoScroll = true, BackColor = Surface,
+                Bounds = new Rectangle(Px(26), Px(65), Px(568), Px(355))
+            };
+            int y = 0;
+            Action<string> heading = name => {
+                if (y != 0) y += Px(12);
+                y = Caption(name, active, Gold, 0, y, text).Bottom + Px(5);
+            };
+            Action<string, string> section = (name, paragraph) => {
+                heading(name);
+                y = Caption(paragraph, regular, Ivory, 0, y, text).Bottom + Px(4);
+            };
+            Action<string> caution = paragraph => {
+                y = Caption(paragraph, active, Warning, 0, y, text).Bottom + Px(4);
+            };
+            section("使用规范", "请遵守适用法律法规、游戏用户协议及社区规则。请勿利用替写或分段功能规避审核、刷屏、骚扰他人或传播违法违规内容。" +
+                "请在发送前核对文字，并对自己发出的消息负责。");
+            heading("责任限制");
+            caution("因用户自行编辑、选择或发送的内容，或者违反相关法律法规、游戏用户协议及平台管理规则而导致的禁言、封号、账号限制、" +
+                "虚拟财产损失、个人财产损失及其他相关后果，由用户依法自行承担。");
+            caution("在适用法律允许的最大范围内，作者及贡献者不承担由上述行为引发的相关责任。法律规定不得免除或限制的责任，不受本声明影响。");
+            section("兼容性与封号风险", "马头输入法通过 Windows 原生输入法框架和小狼毫（Rime）输入文字。" +
+                "为定位候选窗，程序会识别前台进程名并获取窗口位置和大小。对局输入功能不读写游戏内存，不直接连接游戏服务器，" +
+                "不使用键盘宏或鼠标宏。每条消息都需要你手动发送。作者已亲自测试并使用本输入法。系统或游戏更新可能影响兼容性。" +
+                "账号处罚由游戏运营方依据《腾讯游戏许可及服务协议》及游戏规则判定。");
+            caution("本项目无法保证不会被封号。");
+            section("用途与立场", "马头输入法最初由作者开发自用，现以开源形式发布，供日常文字输入、创意表达及技术交流使用。" +
+                "本项目不表达特定立场，亦不支持利用本软件侮辱、攻击或骚扰他人。用户自行编写的词条及发送的消息均不代表作者或项目贡献者的观点。");
+            section("项目归属", "马头输入法是个人独立开发的非官方项目，与 Riot Games、腾讯及《英雄联盟》运营团队无隶属或合作关系。" +
+                "相关名称、商标和标识归各自权利人所有。");
+            section("担保与责任", "本软件按现状提供。在适用法律允许的范围内，作者和贡献者不提供明示或默示担保。" +
+                "有关担保和责任限制的完整条款见 GNU 通用公共许可证第 3 版（GPL-3.0）第 15 至 17 条。本须知不限制你依据该许可证享有的权利。");
+            var paragraphs = new List<string>();
+            foreach (Control part in text.Controls) paragraphs.Add(part.Text);
+            text.AccessibleDescription = string.Join(Environment.NewLine, paragraphs);
+            var hintLabel = new Label {
+                Text = "滚动或按 Page Down 查看全文", Font = hint, ForeColor = Muted,
+                Bounds = new Rectangle(Px(26), Px(437), Px(412), Px(38)),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            var close = new Button {
+                Text = "返回向导", DialogResult = DialogResult.Cancel, TabIndex = 1,
+                Font = active, BackColor = Raised, ForeColor = Gold, FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand, Bounds = new Rectangle(Px(486), Px(437), Px(108), Px(38))
+            };
+            close.FlatAppearance.BorderColor = Gold;
+            dialog.Controls.AddRange(new Control[] { title, text, hintLabel, close });
+            dialog.CancelButton = close;
+            dialog.MouseWheel += delegate(object sender, MouseEventArgs e) {
+                text.AutoScrollPosition = new Point(0, Math.Max(0, -text.AutoScrollPosition.Y - e.Delta * regular.Height / 40));
+            };
+            close.PreviewKeyDown += delegate(object sender, PreviewKeyDownEventArgs e) {
+                if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) e.IsInputKey = true;
+            };
+            close.KeyDown += delegate(object sender, KeyEventArgs e) {
+                int target = -text.AutoScrollPosition.Y;
+                switch (e.KeyCode)
+                {
+                    case Keys.Up: target -= regular.Height; break;
+                    case Keys.Down: target += regular.Height; break;
+                    case Keys.PageUp: target -= text.Height - regular.Height; break;
+                    case Keys.PageDown: target += text.Height - regular.Height; break;
+                    case Keys.Home: target = 0; break;
+                    case Keys.End: target = text.DisplayRectangle.Height; break;
+                    default: return;
+                }
+                e.Handled = true;
+                text.AutoScrollPosition = new Point(0, Math.Max(0, target));
+            };
+            dialog.ActiveControl = close;
+            return dialog;
+        }
+
+        void UpdateWelcomeAction()
+        {
+            bool ready = acknowledged.Checked;
+            next.Enabled = ready;
+            AcceptButton = ready ? next : null;
+            next.BackColor = ready ? ColorOf(0x143B44, SystemColors.Highlight) : Raised;
+            next.FlatAppearance.BorderColor = ready ? Gold : Inner;
+            next.Cursor = ready ? Cursors.Hand : Cursors.Default;
+        }
+
         void ShowPage(Step page)
         {
             animation.Stop();
@@ -260,7 +479,8 @@ namespace Mafu.Setup
             Text = "马头输入法 · " + Verb + "向导";
             AccessibleName = page == Step.Welcome ? "欢迎" + Verb + "马头输入法" :
                 page == Step.Done ? Verb + "完成" : Text;
-            AccessibleDescription = page == Step.Done && remove ? "期待你下次再次使用马头输入法" : "";
+            AccessibleDescription = page == Step.Welcome ? WelcomeMotion.LeftLine + "，" + WelcomeMotion.RightLine :
+                page == Step.Done && remove ? "期待你下次再次使用马头输入法" : "";
             SuspendLayout();
             body.SuspendLayout();
             while (body.Controls.Count > 0) body.Controls[0].Dispose();
@@ -285,7 +505,11 @@ namespace Mafu.Setup
             bool backward = page == Step.Confirm || (!remove && page == Step.Options);
             cancel.Visible = page == Step.Options || page == Step.Welcome || page == Step.Confirm;
             previous.Visible = backward;
+            if (!remove) acknowledged.Visible = noticeLink.Visible = page == Step.Welcome;
+            if (page == Step.Done && !remove) TutorialOption();
             next.Visible = page != Step.Working && page != Step.Checking;
+            next.Enabled = true;
+            next.Cursor = Cursors.Hand;
             cancel.FlatAppearance.BorderSize = 0;
             cancel.ForeColor = Muted;
             int y = Px(464);
@@ -299,24 +523,27 @@ namespace Mafu.Setup
             next.ForeColor = Contrast ? SystemColors.HighlightText : danger ? Warning : Ivory;
             next.FlatAppearance.BorderColor = danger ? Warning : Gold;
             AcceptButton = remove && page == Step.Confirm ? null : next;
-            CancelButton = page == Step.Working || page == Step.Checking ? null :
-                page == Step.Done || page == Step.Error ? next : cancel;
+            if (page == Step.Welcome) UpdateWelcomeAction();
+            CancelButton = page == Step.Working || page == Step.Checking || page == Step.Done ? null :
+                page == Step.Error ? next : cancel;
             body.ResumeLayout(true);
             ResumeLayout(true);
-            if (page == Step.Confirm && remove) ActiveControl = cancel;
+            if (page == Step.Welcome) ActiveControl = acknowledged;
+            else if (page == Step.Confirm && remove) ActiveControl = cancel;
             else if (page == Step.Options && !Upgrade) body.SelectNextControl(null, true, true, true, true);
             else if (page != Step.Working && page != Step.Checking) ActiveControl = next;
             Invalidate();
         }
 
         int BodyWidth { get { return body.Width - SystemInformation.VerticalScrollBarWidth; } }
-        Label Caption(string text, Font face, Color color, int x, int y)
+        Label Caption(string text, Font face, Color color, int x, int y, Panel parent = null)
         {
+            parent = parent ?? body;
             var caption = new Label {
                 Text = text, AutoSize = true, UseMnemonic = false, Location = new Point(x, y),
-                Font = face, ForeColor = color, MaximumSize = new Size(BodyWidth - x, 0)
+                Font = face, ForeColor = color, MaximumSize = new Size(parent.Width - SystemInformation.VerticalScrollBarWidth - x, 0)
             };
-            body.Controls.Add(caption);
+            parent.Controls.Add(caption);
             caption.Size = caption.GetPreferredSize(caption.MaximumSize);
             return caption;
         }
@@ -337,12 +564,26 @@ namespace Mafu.Setup
         sealed class Choice : CheckBox
         {
             internal int Side;
+            internal Font RecommendationFont;
+
+            void DrawRecommendation(Graphics g, int x)
+            {
+                x += Side / 3;
+                Write(g, AccessibleDescription, RecommendationFont, ColorOf(0xFF6F67, SystemColors.WindowText),
+                    new Rectangle(x, 0, Width - x, Height));
+            }
+
             protected override void OnPaint(PaintEventArgs e)
             {
-                if (Contrast) { base.OnPaint(e); return; }
                 var g = e.Graphics;
+                if (Contrast)
+                {
+                    base.OnPaint(e);
+                    if (RecommendationFont != null) DrawRecommendation(g, GetPreferredSize(Size.Empty).Width);
+                    return;
+                }
                 int y = (Height - Side) / 2;
-                g.Clear(Surface);
+                g.Clear(BackColor);
                 using (var brush = new SolidBrush(Checked ? Gold : Color.FromArgb(52,56,56)))
                     g.FillRectangle(brush, 0, y, Side, Side);
                 using (var pen = new Pen(Checked ? Gold : Enabled ? Muted : Rule))
@@ -357,6 +598,9 @@ namespace Mafu.Setup
                 int left = Side * 5 / 3;
                 var rect = new Rectangle(left, 0, Width - left, Height);
                 Write(g, Text, Font, Enabled ? Gold : Muted, rect);
+                if (RecommendationFont != null)
+                    DrawRecommendation(g, left + TextRenderer.MeasureText(g, Text, Font, Size.Empty,
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width);
                 if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, rect, Ivory, Surface);
             }
         }
@@ -402,7 +646,7 @@ namespace Mafu.Setup
                 Heading("发现已安装的马头输入法", "可以直接升级，无需先卸载旧版。");
                 Line("版本", Versions);
                 Line("个人词库", "保留已有词条、排序和分段");
-                Line("推荐词库", "完整未改动的旧版推荐库将精简为 1 条，已编辑的词库保留");
+                Line("推荐词库", "未改动的旧版推荐示例将更新，个人词条和已编辑的内容保留");
                 Line("输入法设置", "保留已有配置和登录启动选项");
             }
             else
@@ -410,7 +654,7 @@ namespace Mafu.Setup
                 Heading("安装选项", hasHost ? "已安装小狼毫，向导会直接使用现有版本。" :
                     "未检测到小狼毫。向导将从 Rime 官方下载、校验并安装小狼毫 0.18.0。");
                 Option("安装推荐词库", hasData ? "检测到保留的个人词库，将继续使用，不重复导入。" :
-                    "仅含 1 条示例「你家里人身体健康 → 你加里仁身体健康」，可编辑或删除。",
+                    "仅含 1 条示例「你家里人身体健康 → 你｜+｜里人｜身体健康」，可编辑或删除。",
                     Choices.Recommended, !hasData, value => Choices.Recommended = value);
                 Option("登录 Windows 时启动对局候选窗", "取消勾选后，可从开始菜单手动启动。",
                     Choices.Startup, true, value => Choices.Startup = value);
@@ -461,11 +705,11 @@ namespace Mafu.Setup
             if (Page != Step.Checking && Page != Step.Error) PaintSteps(g);
             if (Page == Step.Welcome || Page == Step.Done) PaintPoster(g);
             using (var brush = new SolidBrush(Raised))
-                g.FillRectangle(brush, 0, Px(449), Width, Height);
+                g.FillRectangle(brush, 0, Px(FooterTop), Width, Height);
             using (var pen = new Pen(Rule))
             {
                 g.DrawLine(pen, 0, head.Bottom, ClientSize.Width, head.Bottom);
-                g.DrawLine(pen, 0, Px(449), ClientSize.Width, Px(449));
+                g.DrawLine(pen, 0, Px(FooterTop), ClientSize.Width, Px(FooterTop));
                 g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
             }
         }
@@ -482,7 +726,7 @@ namespace Mafu.Setup
                 int x = Px(32) + (i - start) * pitch;
                 bool passed = i < step, current = i == step;
                 Color color = passed ? Cyan : current ? Gold : Muted;
-                var circle = new Rectangle(x, Px(86), Px(23), Px(23));
+                var circle = new Rectangle(x, Px(StepTop), Px(StepDiameter), Px(StepDiameter));
                 if (current)
                     using (var fill = new SolidBrush(ColorOf(0x2B2C27, Surface))) g.FillEllipse(fill, circle);
                 using (var pen = new Pen(color)) g.DrawEllipse(pen, circle);
@@ -497,14 +741,52 @@ namespace Mafu.Setup
             }
         }
 
+        void PaintSlogan(Graphics g, long time, float centerY)
+        {
+            // Both columns stay upright and mirror each other. Only the fade
+            // is staggered, independent of the horse's vertical movement.
+            float slide = WelcomeMotion.SloganProgress(time, 0);
+            if (slide <= 0) return;
+            float x = Px(28) + Px(92) * slide;
+            var saved = g.Save();
+            try
+            {
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using (var format = new StringFormat { Alignment = StringAlignment.Center,
+                    LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                for (int i = 0; i < WelcomeMotion.LeftLine.Length; ++i)
+                {
+                    int alpha = (int)Math.Round(255 * WelcomeMotion.SloganProgress(time, i));
+                    if (alpha == 0) continue;
+                    float y = centerY + (i - (WelcomeMotion.LeftLine.Length - 1) * .5f) * Px(50);
+                    using (var ink = new LinearGradientBrush(new PointF(0, y - slogan.Size * .5f),
+                        new PointF(0, y + slogan.Size * .5f),
+                        Color.FromArgb(alpha, SloganLight), Color.FromArgb(alpha, SloganShade)))
+                    {
+                        g.DrawString(WelcomeMotion.LeftLine[i].ToString(), slogan, ink, x, y, format);
+                        g.DrawString(WelcomeMotion.RightLine[i].ToString(), slogan, ink, ClientSize.Width - x, y, format);
+                    }
+                }
+            }
+            finally { g.Restore(saved); }
+        }
+
         void PaintPoster(Graphics g)
         {
+            bool opening = Page == Step.Welcome;
             bool farewell = Page == Step.Done && remove;
+            // Center the badge and caption as a single block between the steps and footer.
+            var area = WelcomeArea;
+            int side = Px(farewell ? 218 : 246);
+            int gap = Px(2), captionHeight = Px(38);
+            int y = opening ? area.Top + (area.Height - side - gap - captionHeight) / 2 : Px(128);
+            var bounds = new Rectangle((ClientSize.Width - side) / 2, y, side, side);
             if (!Contrast)
             {
                 using (var path = new GraphicsPath())
                 {
-                    path.AddEllipse(Px(28), Px(114), Px(608), Px(310));
+                    int glowTop = opening ? area.Top + (area.Height - Px(310)) / 2 : Px(114);
+                    path.AddEllipse(Px(28), glowTop, Px(608), Px(310));
                     using (var glow = new PathGradientBrush(path))
                     {
                         glow.CenterColor = Color.FromArgb(16, 47, 61);
@@ -513,13 +795,18 @@ namespace Mafu.Setup
                     }
                 }
             }
-            int side = Px(farewell ? 218 : 246);
-            var bounds = new Rectangle((ClientSize.Width - side) / 2, Px(128), side, side);
-            if (Page == Step.Welcome && welcome != null)
-                welcome.Paint(g, bounds, previewTime == null ? elapsed.ElapsedMilliseconds : previewTime());
+            if (opening)
+            {
+                long time = welcome == null ? WelcomeMotion.Duration :
+                    previewTime == null ? elapsed.ElapsedMilliseconds : previewTime();
+                if (welcome != null) welcome.Paint(g, bounds, time);
+                else g.DrawImage(logo, bounds);
+                PaintSlogan(g, time, bounds.Top + side * .5f);
+            }
             else g.DrawImage(logo, bounds);
-            string caption = Page == Step.Welcome ? "欢迎" + Verb + "马头输入法" : Verb + "完成";
-            Write(g, caption, hero, ColorOf(0xF3DFB3, Ivory), new Rectangle(0, Px(138) + side, ClientSize.Width, Px(38)),
+            string caption = opening ? "欢迎" + Verb + "马头输入法" : Verb + "完成";
+            int captionTop = opening ? bounds.Bottom + gap : Px(138) + side;
+            Write(g, caption, hero, ColorOf(0xF3DFB3, Ivory), new Rectangle(0, captionTop, ClientSize.Width, captionHeight),
                 TextFormatFlags.HorizontalCenter);
             if (farewell)
                 Write(g, "期待你下次再次使用马头输入法", option, Ivory, new Rectangle(0, Px(393), ClientSize.Width, Px(24)),

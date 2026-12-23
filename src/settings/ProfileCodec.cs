@@ -111,9 +111,23 @@ namespace Matou
             var serializer = new JavaScriptSerializer { MaxJsonLength=MaxBytes, RecursionLimit=16 };
             var root = (Fields)serializer.DeserializeObject(json);
             var records = (object[])root["records"];
-            if (records.Length < 536 || !((object[])root["groups"]).Cast<Fields>().Any(g =>
+            if (!((object[])root["groups"]).Cast<Fields>().Any(g =>
                 (int)g["id"] == 2 && (string)g["name"] == "推荐词库")) return json;
 
+            // Replace only the untouched, unsegmented example from the prior 0.7
+            // installer. OldLine rejects changes to the grid, breaks or priority.
+            const string previous = "你家里人身体健康\tnijialirenshentijiankang\t0\t你加里仁身体健康";
+            int sample = Array.FindIndex(records, r => OldLine((Fields)r) == previous);
+            if (sample >= 0)
+            {
+                var defaults = (object[])serializer.DeserializeObject(Resource("recommended.json"));
+                var replacement = defaults.Cast<Fields>().FirstOrDefault(r =>
+                    (string)r["word"] == (string)((Fields)records[sample])["word"]);
+                if (replacement == null) return json;
+                records[sample] = replacement;
+                return serializer.Serialize(root);
+            }
+            if (records.Length < 536) return json;
             var bytes = Convert.FromBase64String(OldIndex);
             var index = new HashSet<uint>();
             for (int i=0; i<bytes.Length; i+=4) index.Add(BitConverter.ToUInt32(bytes, i));

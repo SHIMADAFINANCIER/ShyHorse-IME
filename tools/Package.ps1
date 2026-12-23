@@ -10,7 +10,7 @@ try {
 
     # Use explicit paths so local data, downloaded installers and test output cannot enter the ZIP.
     $runtime = @(
-        'LICENSE','README.md','分段输入说明.txt','assets/候选窗预览.png','assets/ShyHorse.png','Install-Mafu.ps1','Uninstall.exe',
+        'LICENSE','README.md','assets/候选窗预览.png','assets/ShyHorse.png','Install-Mafu.ps1','Uninstall.exe',
         'installer/Common.ps1','installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'installer/Mafu.ico','installer/MafuControl.exe','installer/MafuControl32.exe','installer/MatouCandidates.exe',
         'installer/Microsoft.Web.WebView2.Core.dll','installer/Microsoft.Web.WebView2.WinForms.dll','installer/WebView2Loader.dll',
@@ -18,8 +18,11 @@ try {
         'rime/mafu.schema.yaml','rime/mafu_phrase.txt','rime/lua/mafu_filter.lua','rime/lua/mafu_engine.lua','rime/lua/mafu_data.lua'
     )
     $source = @(
-        'LICENSE','README.md','分段输入说明.txt','.gitattributes','.gitignore',
+        'LICENSE','README.md','.gitattributes','.gitignore',
+        'docs/candidates.md','docs/third-party.md','docs/images/shyhorse.gif','docs/images/candidates.gif',
+        'docs/images/custom-dictionary.gif',
         'assets/App.manifest','assets/候选窗预览.png','assets/ShyHorse.png','assets/ShyHorseNod.png','assets/ShyHorseLaugh.png',
+        'assets/TutorialMenu.png',
         'installer/Install-Mafu.ps1','installer/Common.ps1',
         'installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'lexicon/pinyin/拼音对照表.tsv','lexicon/pinyin/首字母.tsv','lexicon/recommended.tsv',
@@ -28,6 +31,7 @@ try {
         'src/candidates/CandidatePipe.cs','src/candidates/GameCandidates.cs','src/candidates/GameCandidateWindow.cs',
         'src/settings/ProfileCodec.cs','src/settings/ProfileStore.cs','src/settings/ProfileGlyphs-16.24.8485056.json',
         'src/settings/SettingsForm.cs','src/settings/Settings.html','src/settings/Settings.css','src/settings/Settings.js',
+        'src/settings/Tutorial.css','src/settings/Tutorial.js',
         'src/setup/LanguageProfile.cs','src/setup/RimeFiles.cs','src/setup/Confirm.cs','src/setup/Control.cs','src/setup/Uninstall.cs',
         'src/setup/Wizard.cs','src/setup/WizardPayload.cs','src/setup/WelcomeMotion.cs',
         'tests/rime/RimeTest.cs','tests/rime/RunRimeTest.ps1','tests/rime/RimeEngine.lua',
@@ -46,6 +50,13 @@ try {
         $files.Add($name, $path)
     }
     foreach ($name in $source) { $files.Add("source/$name", (Join-Path $PWD $name)) }
+
+    # Keep a single copy of the GIFs. Only the archive's front page needs a
+    # source/ prefix. The original source/README.md stays byte-for-byte intact.
+    $readme = [IO.File]::ReadAllText($files['source/README.md'])
+    $readme = $readme -creplace '(\]\(|src=")(?=(docs|src|lexicon|installer|tests|tools)(?:/|\)))', '${1}source/'
+    $readme = $readme -creplace '\[([^\]]+)\]\(legacy/clipboard/?\)', '$1'
+    [IO.File]::WriteAllText($files['README.md'], $readme, [Text.UTF8Encoding]::new($false))
 
     function Write-VerifiedArchive($stage, $entries) {
         $stream = [IO.File]::Create($stage)
@@ -77,10 +88,9 @@ try {
     if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne $binaryVersion) { throw 'Incorrect setup version' }
     & .\.build\tests\WizardTest.exe --verify-package $setup
     if ($LASTEXITCODE) { throw 'Embedded setup verification failed.' }
-    $exe = "马头输入法-$release-Setup.exe"
     $zip = "马头输入法-$release.zip"
-    $public = [ordered]@{ $exe = $setup }
-    foreach ($name in 'README.md','LICENSE','分段输入说明.txt','assets/候选窗预览.png','assets/ShyHorse.png') {
+    $public = [ordered]@{ 'Setup.exe' = $setup; 'Uninstall.exe' = $files['Uninstall.exe'] }
+    foreach ($name in 'README.md','LICENSE','assets/候选窗预览.png','assets/ShyHorse.png') {
         $public.Add($name, $files[$name])
     }
     foreach ($name in $source) { $public.Add("source/$name", $files["source/$name"]) }
@@ -91,9 +101,60 @@ try {
         $path = Join-Path $PWD $name
         if (Test-Path -LiteralPath $path -PathType Leaf) { $public.Add("source/$name", $path) }
     }
-    Write-VerifiedArchive (Join-Path $PWD '.build\distribution.zip') $public
-    New-Item -Path 'dist' -ItemType Directory -Force | Out-Null
-    Copy-Item -LiteralPath $setup -Destination "dist\$exe" -Force
-    Copy-Item -LiteralPath '.build\distribution.zip' -Destination "dist\$zip" -Force
-    Get-Item -LiteralPath "dist\$exe","dist\$zip" | Select-Object FullName,Length
+    $distribution = Join-Path $PWD '.build\distribution.zip'
+    Write-VerifiedArchive $distribution $public
+
+    # Keep the two launchers beside README.md. The ZIP and archived releases
+    # (including same-version rebuilds) stay together under hidden dist.
+    $dist = [IO.Directory]::CreateDirectory((Join-Path $PWD 'dist'))
+    if ($dist.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected dist link.' }
+    $dist.Attributes = $dist.Attributes -bor [IO.FileAttributes]::Hidden
+    $latest = [IO.Directory]::CreateDirectory((Join-Path $dist.FullName 'latest'))
+    if ($latest.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected dist/latest link.' }
+    $targets = [ordered]@{
+        (Join-Path $PWD 'Setup.exe') = $public['Setup.exe']
+        (Join-Path $PWD 'Uninstall.exe') = $public['Uninstall.exe']
+        (Join-Path $latest.FullName $zip) = $distribution
+    }
+    $previous = @(Get-ChildItem -LiteralPath $PWD -Force -File | Where-Object Name -Match '^(?:Setup|Uninstall|马头输入法-\d+\.\d+(?:\.\d+)?-Setup)\.exe$')
+    $previous += @(Get-ChildItem -LiteralPath $latest.FullName -Force -File | Where-Object Name -Match '^马头输入法-\d+\.\d+(?:\.\d+)?\.zip$')
+    # Check both generic filenames before moving anything. Reading the assembly
+    # manifest does not execute a program already present in the checkout.
+    foreach ($old in $previous) {
+        if ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected release link: $($old.FullName)" }
+        if ($old.Extension -ne '.exe') { continue }
+        $identity = [Reflection.AssemblyName]::GetAssemblyName($old.FullName)
+        $ours = if ($old.Name -eq 'Uninstall.exe') {
+            $identity.Name -eq 'Uninstall' -and $old.VersionInfo.ProductName -eq '马头输入法'
+        } else {
+            $identity.Name -eq 'MatouSetup'
+        }
+        if (!$ours) { throw "Refusing to replace an unrelated executable: $($old.FullName)" }
+    }
+    $archived = @{}
+    $published = @()
+    try {
+        if ($previous.Count) {
+            $archive = Join-Path $dist.FullName (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+            New-Item -ItemType Directory -Path $archive | Out-Null
+            foreach ($old in $previous) {
+                $backup = Join-Path $archive $old.Name
+                [IO.File]::Move($old.FullName, $backup)
+                $archived[$backup] = $old.FullName
+            }
+        }
+        foreach ($path in $targets.Keys) {
+            [IO.File]::Copy($targets[$path], $path)
+            $published += $path
+            if ((Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath $targets[$path]).Hash) {
+                throw "Published file verification failed: $path"
+            }
+        }
+    } catch {
+        # Restore the whole previous release if any file failed verification.
+        foreach ($path in $published) { [IO.File]::Delete($path) }
+        foreach ($backup in $archived.Keys) { [IO.File]::Move($backup, $archived[$backup]) }
+        throw
+    }
+    Get-Item -LiteralPath $published | Select-Object FullName,Length
 } finally { Pop-Location }

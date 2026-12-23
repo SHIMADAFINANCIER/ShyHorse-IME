@@ -12,8 +12,17 @@ namespace Mafu.Setup
     internal sealed class WelcomeMotion : IDisposable
     {
         internal const int Entrance = 640, Beat = 680, Duration = Entrance + 2 * Beat;
+        internal const string LeftLine = "马虽羞涩", RightLine = "言语犀利";
         const int Rise = 88;
         readonly Bitmap[] poses = new Bitmap[6];
+
+        // Let the horse clear the left margin. Matching rows on both sides
+        // share a clock, with a slight top-to-bottom delay between characters.
+        internal static float SloganProgress(long milliseconds, int row)
+        {
+            double t = Math.Max(0, Math.Min(1, (milliseconds - 400 - row * 64) / 780.0));
+            return (float)(t * t * (3 - 2 * t));
+        }
 
         internal struct Frame
         {

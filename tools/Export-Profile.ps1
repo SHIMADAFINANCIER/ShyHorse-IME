@@ -22,15 +22,27 @@ function Test-MatouGlyphs([string]$Text) {
     return $true
 }
 
-# A source, its full pinyin and one result per line. Repeat a source to add
-# alternative results; their order in this file is their initial priority.
+# Source, full pinyin, result, and optional comma-separated cut positions.
+# Cuts are character counts in the result, matching the editor's BMP offsets.
 $records = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
 foreach ($line in Get-Content -Encoding UTF8 -LiteralPath (Join-Path $lexicon 'recommended.tsv')) {
     if (!$line.Trim()) { continue }
-    if ($line -cnotmatch '^([^\t]{1,48})\t([a-z]{1,64})\t([^\t]{1,48})$') {
+    if ($line -cnotmatch '^([^\t]{1,48})\t([a-z]{1,64})\t([^\t]{1,48})(?:\t([1-9][0-9]?(?:,[1-9][0-9]?)*))?$') {
         throw "Invalid recommendation: $line"
     }
     $word, $py, $text = $Matches[1], $Matches[2], $Matches[3]
+    [int[]]$cuts = @()
+    if ($Matches[4]) {
+        $cuts = $Matches[4].Split(',')
+        $start = 0
+        foreach ($end in ($cuts + $text.Length)) {
+            if ($end -le $start -or $end -gt $text.Length -or
+                [string]::IsNullOrWhiteSpace($text.Substring($start, $end - $start))) {
+                throw "Invalid segment in recommendation: $line"
+            }
+            $start = $end
+        }
+    }
     if (!(Test-MatouGlyphs $word) -or !(Test-MatouGlyphs $text) -or $word -ceq $text) {
         throw "Unsupported recommendation: $word / $text"
     }
@@ -44,7 +56,7 @@ foreach ($line in Get-Content -Encoding UTF8 -LiteralPath (Join-Path $lexicon 'r
     if ($record.py -cne $py -or @($record.items | Where-Object { $_.text -ceq $text }).Count) {
         throw "Duplicate result or inconsistent pinyin: $word / $text"
     }
-    $record.items.Add([ordered]@{text = $text; cuts = @(); enabled = $false; grid = $null})
+    $record.items.Add([ordered]@{text = $text; cuts = $cuts; enabled = ($cuts.Length -gt 0); grid = $null})
 }
 $rows = @($records.Values)
 if ($ReadOnly) { return $rows }

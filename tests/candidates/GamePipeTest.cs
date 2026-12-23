@@ -117,9 +117,9 @@ internal static class GamePipeTest
             Monitor.PulseAll(Sync);
         }
     }
-    // Menu and progress packets arrive independently. Match the two-part
-    // fixture's full state so a stale selection cannot satisfy a later check.
-    static void ExpectProgress(string phase, int index = 0, string text = "", string detail = null)
+    // Menu and progress packets arrive independently. Match the full state
+    // so a stale selection cannot satisfy a later check.
+    static void ExpectProgress(string phase, int index = 0, string text = "", string detail = null, int total = 2)
     {
         var sw = Stopwatch.StartNew();
         lock (Sync)
@@ -128,7 +128,7 @@ internal static class GamePipeTest
             {
                 if (phase == null ? progress == null :
                     progress != null && progress.Phase == phase && progress.Index == index &&
-                    progress.Total == 2 && progress.Text == text &&
+                    progress.Total == total && progress.Text == text &&
                     (detail == null || progress.Detail == detail)) return;
                 if (sw.ElapsedMilliseconds >= 1800)
                     throw new Exception("Expected " + (phase ?? "clear") + " " + index + " " + text +
@@ -391,7 +391,7 @@ internal static class GamePipeTest
     }
     static void CheckNormalCounts(string channel, string user)
     {
-        const string source = "你家里人身体健康", rewrite = "你加里仁身体健康";
+        const string source = "你家里人身体健康", rewrite = "你+里人身体健康";
         const string raw = "nijialirenshentijiankang";
         var file = Path.Combine(user, "matou-user.tsv");
         Require(!File.Exists(file), "Expected an isolated, empty user profile.");
@@ -426,7 +426,28 @@ internal static class GamePipeTest
                             "Incorrect rewrite position for quota " + count);
                     }
                 }
-                if (count < 6)
+                if (mode == -1)
+                {
+                    var parts = new[] { "你", "+", "里人", "身体健康" };
+                    Pick(menu, rewrite);
+                    ExpectProgress("confirm", 4, string.Join("｜", parts), rewrite, 4);
+                    for (int i = 0; i < parts.Length; ++i)
+                    {
+                        Press(i == 0 ? 0xff09 : ' ');
+                        Require(TakeCommit() == parts[i], "Wrong recommended segment " + (i+1));
+                        bool last = i+1 == parts.Length;
+                        ExpectProgress(last ? "done" : "sent", i+1, parts[i], last ? "" : parts[i+1], 4);
+                        Require(RimeProcessKey(session, 0xff0d, 0) == 0 && TakeCommit() == "",
+                            "Sending a segment should pass Enter through without extra text.");
+                        if (last) break;
+                        ExpectProgress("ready", i+2, parts[i+1], "", 4);
+                        Require(RimeProcessKey(session, 0xff0d, 0) == 0 && TakeCommit() == "",
+                            "Reopening chat should not insert the next segment.");
+                    }
+                    Console.WriteLine("PASS four default segments, literal plus, manual sends and Space retrieval");
+                }
+                else if (count < 6)
+                    // A personal profile can override the same rewrite without any cuts.
                     Choose(menu, count + 1);
                 else Press(0xff1b);
                 Require(CheckMenu("Closed configured menu").Length == 0 && TakeCommit() == "",

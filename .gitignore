@@ -19,7 +19,6 @@ TestResults/
 *.pdb
 
 # 兼容旧目录下的本地编译产物
-/Uninstall.exe
 /installer/*.exe
 /installer/Mafu.ico
 /马服输入法.exe

@@ -17,7 +17,7 @@ __patch:
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.7"
+  version: "0.8"
   description: "一页六项，可设置普通候选数，余位混排整句与分段替写。支持个人词库、预设分段和快捷键。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.

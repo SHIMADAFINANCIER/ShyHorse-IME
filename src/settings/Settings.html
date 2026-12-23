@@ -109,6 +109,49 @@
   <div id="ratio-help"></div>
  </section>
 </template>
+<template id="tutorial-template">
+<div id="guide">
+<header class="guide-top">
+  <h1>新手教程</h1>
+  <ol class="guide-steps" aria-label="教程进度">
+    <li class="current">打开设置</li>
+    <li>新增词条</li>
+    <li>模拟对局</li>
+  </ol>
+  <button type="button" data-skip>跳过教程</button>
+</header>
+<section class="guide-intro" aria-labelledby="guide-intro-title">
+  <figure class="guide-tray">
+    <img src="https://matou.invalid/menu.png" width="252" height="274" draggable="false" alt="马头输入法托盘菜单，第一项为「设置」">
+    <svg class="guide-pointer" width="24" height="28" viewBox="0 0 24 28" aria-hidden="true">
+      <path d="M3 2 21 16 13.5 16.5 18 25 13 27 9 18 3 23Z" stroke="#00151e" stroke-width="2" stroke-linejoin="round" fill="#fff4d8"/>
+    </svg>
+    <div class="guide-taskbar" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 16 16"><path d="m2 11 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      <span></span>中
+    </div>
+  </figure>
+  <div class="guide-copy">
+    <h2 id="guide-intro-title">从系统托盘打开设置</h2>
+    <p>右键单击任务栏右下角的<strong>马头图标</strong>，选择<strong>「设置」</strong>。</p>
+    <p>在<strong>「词库管理」</strong>里，你可以新增、修改和删除词条。</p>
+    <button type="button" data-begin>试着新增词条<svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><path d="M1 8h15m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.6" fill="none"/></svg></button>
+  </div>
+</section>
+ <div class="guide-task" hidden>
+   <div class="guide-instruction">
+     <h2 aria-live="polite"></h2>
+     <button type="button" data-fill hidden>填入示例</button>
+   </div>
+   <div class="guide-example" hidden><span>你家里人身体健康</span> → <span>你+里人身体健康</span></div>
+   <p class="guide-note"></p>
+ </div>
+ <div class="guide-actions" hidden>
+   <button type="button" data-restart>再练一次</button>
+   <button type="button" data-finish>完成</button>
+ </div>
+</div></template>
+<script>/*TUTORIAL_JS*/</script>
 <script>/*SETTINGS_JS*/</script>
 </body>
 </html>

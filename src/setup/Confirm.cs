@@ -16,6 +16,7 @@ namespace Mafu.Setup
         internal bool HasWeasel { get; private set; }
         internal bool HasUserData { get; private set; }
         internal bool CanRemoveHost { get; private set; }
+        internal bool CanStartTutorial { get; private set; }
         internal string HostReason { get; private set; }
 
         internal static readonly string Root = Path.Combine(
@@ -30,6 +31,9 @@ namespace Mafu.Setup
 
         internal WizardBackend(bool remove = false)
         {
+            // Match Install-Mafu.ps1: never start the tray or its WebView with an elevated token.
+            using (var who = WindowsIdentity.GetCurrent())
+                CanStartTutorial = !remove && !new WindowsPrincipal(who).IsInRole(WindowsBuiltInRole.Administrator);
             string state = Path.Combine(Root, "installation.json");
             InstalledVersion = "";
             if (File.Exists(state))
@@ -40,6 +44,13 @@ namespace Mafu.Setup
                     if (record == null || record.owner != who.User.Value)
                         throw new InvalidOperationException("请使用原安装账户操作马头输入法。");
                 InstalledVersion = record.version ?? "";
+            }
+            if (remove)
+            {
+                if (string.IsNullOrWhiteSpace(InstalledVersion))
+                    throw new InvalidOperationException("没有找到当前账户安装的马头输入法。");
+                if (!File.Exists(Removal))
+                    throw new InvalidOperationException("缺少卸载组件，请重新安装马头输入法后再卸载。");
             }
             foreach (string path in new[] { @"SOFTWARE\WOW6432Node\Rime\Weasel", @"SOFTWARE\Rime\Weasel" })
             using (var key = Registry.LocalMachine.OpenSubKey(path))
@@ -59,7 +70,7 @@ namespace Mafu.Setup
                 File.Exists(Path.Combine(user, "matou-profile.json.bak")) ||
                 File.Exists(Path.Combine(user, "matou-user.tsv"));
             HostReason = SharedReason;
-            if (remove && InstalledVersion.Length != 0 && HasWeasel && File.Exists(Removal))
+            if (remove && HasWeasel)
             {
                 try
                 {
@@ -79,6 +90,18 @@ namespace Mafu.Setup
                 if (!startup) args += " -NoStartup";
             }
             Run(Path.Combine(payloadRoot, "Install-Mafu.ps1"), args, onProgress);
+        }
+
+        internal void StartTutorial()
+        {
+            if (!CanStartTutorial) throw new InvalidOperationException();
+            var start = new ProcessStartInfo(Path.Combine(Root, "MatouCandidates.exe"), "--tutorial") {
+                WorkingDirectory = Root, UseShellExecute = false
+            };
+            // The existing tray receives the request via a short-lived second instance.
+            using (var process = Process.Start(start))
+                if (process == null || (process.WaitForExit(300) && process.ExitCode != 0))
+                    throw new InvalidOperationException("无法打开新手教程。");
         }
 
         internal void Remove(bool erase, bool weasel, Action<int,string> onProgress)

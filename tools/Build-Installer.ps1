@@ -27,7 +27,7 @@ try {
     & .\tools\Export-Profile.ps1 -Destination '.build\profile'
     & .\tools\Restore-WebView.ps1 -Destination $setup
     Copy-Item -Path "$setup\*WebView2*.dll" -Destination '.build\tests' -Force
-    Copy-Item -LiteralPath 'installer\Install-Mafu.ps1','LICENSE','README.md','分段输入说明.txt' -Destination $package -Force
+    Copy-Item -LiteralPath 'installer\Install-Mafu.ps1','LICENSE','README.md' -Destination $package -Force
     Copy-Item -LiteralPath 'assets\候选窗预览.png','assets\ShyHorse.png' -Destination "$package\assets" -Force
     foreach ($script in 'Common','Get-MafuVersion','Register-Mafu','Remove-Mafu') {
         Copy-Item -LiteralPath "installer\$script.ps1" -Destination $setup -Force
@@ -48,7 +48,9 @@ try {
     $panel = $art + $profile + @('.build\MatouVersion.cs','src\candidates\CandidatePipe.cs','src\candidates\GameCandidateWindow.cs',
         'src\candidates\GameCandidates.cs','src\settings\SettingsForm.cs',"/r:$setup\Microsoft.Web.WebView2.Core.dll",
         "/r:$setup\Microsoft.Web.WebView2.WinForms.dll",'/resource:src\settings\Settings.html,Settings.html',
-        '/resource:src\settings\Settings.css,Settings.css','/resource:src\settings\Settings.js,Settings.js')
+        '/resource:src\settings\Settings.css,Settings.css','/resource:src\settings\Settings.js,Settings.js',
+        '/resource:src\settings\Tutorial.css,Tutorial.css','/resource:src\settings\Tutorial.js,Tutorial.js',
+        '/resource:assets\TutorialMenu.png,TutorialMenu.png','/resource:assets\ShyHorseLaugh.png,ShyHorseLaugh.png')
     Build-MafuBinary ($common + @('/platform:x64','/out:.build\package\installer\MafuControl.exe') + $control)
     Build-MafuBinary ($common + @('/platform:x86','/out:.build\package\installer\MafuControl32.exe') + $control)
     Build-MafuBinary (@('/target:winexe','/main:Uninstall','/out:.build\package\Uninstall.exe') + $wizard + 'src\setup\Uninstall.cs')

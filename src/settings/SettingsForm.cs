@@ -15,6 +15,9 @@ namespace Matou
     {
         const string Address = "https://matou.invalid/settings";
         const string LogoAddress = "https://matou.invalid/logo.png";
+        const string MenuAddress = "https://matou.invalid/menu.png";
+        const string LaughAddress = "https://matou.invalid/laugh.png";
+        readonly bool tutorial;
         readonly WebView2 browser = new WebView2();
         readonly Label status = new Label();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024, RecursionLimit = 24 };
@@ -23,16 +26,17 @@ namespace Matou
         readonly string cache;
         bool dirty, loaded;
 
-        internal SettingsForm(Action changed) : this(changed, new ProfileStore(),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatouInput", "WebView2")) { }
+        internal SettingsForm(Action changed, bool tutorial = false) : this(changed, tutorial ? null : new ProfileStore(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatouInput", "WebView2"), tutorial) { }
 
         // Tests supply both directories so even WebView2 never touches a live user's profile.
-        internal SettingsForm(Action changed, ProfileStore store, string cache)
+        internal SettingsForm(Action changed, ProfileStore store, string cache, bool tutorial = false)
         {
-            this.store = store;
+            this.tutorial = tutorial;
+            this.store = tutorial ? null : store;
             this.changed = changed;
             this.cache = cache;
-            Text = "马头输入法 · 设置";
+            Text = tutorial ? "马头输入法 · 新手教程" : "马头输入法 · 设置";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor = Color.FromArgb(4, 20, 30);
             ForeColor = Color.FromArgb(240, 225, 198);
@@ -49,7 +53,7 @@ namespace Matou
             }
             status.Dock = browser.Dock = DockStyle.Fill;
             status.TextAlign = ContentAlignment.MiddleCenter;
-            status.Text = "正在加载设置…";
+            status.Text = tutorial ? "正在加载新手教程…" : "正在加载设置…";
             browser.DefaultBackgroundColor = BackColor;
             browser.AllowExternalDrop = false;
             Controls.Add(browser);
@@ -68,11 +72,13 @@ namespace Matou
             }
         }
 
-        static byte[] Page()
+        byte[] Page()
         {
             string css = Encoding.UTF8.GetString(Resource("Settings.css")).Replace("__HORSE_LOGO__", LogoAddress);
+            if (tutorial) css += "\n" + Encoding.UTF8.GetString(Resource("Tutorial.css"));
             string html = Encoding.UTF8.GetString(Resource("Settings.html"))
                 .Replace("/*SETTINGS_CSS*/", css)
+                .Replace("/*TUTORIAL_JS*/", tutorial ? Encoding.UTF8.GetString(Resource("Tutorial.js")) : "")
                 .Replace("/*SETTINGS_JS*/", Encoding.UTF8.GetString(Resource("Settings.js")));
             return Encoding.UTF8.GetBytes(html);
         }
@@ -101,12 +107,17 @@ namespace Matou
                 web.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs args) {
                     bool document = args.Request.Uri == Address && args.Request.Method == "GET" &&
                                     args.ResourceContext == CoreWebView2WebResourceContext.Document;
-                    bool image = args.Request.Uri == LogoAddress && args.Request.Method == "GET" &&
-                                 args.ResourceContext == CoreWebView2WebResourceContext.Image;
-                    if (document || image)
+                    byte[] image = null;
+                    if (args.Request.Method == "GET" && args.ResourceContext == CoreWebView2WebResourceContext.Image)
                     {
-                        var stream = new MemoryStream(image ? logo : page, false);
-                        string mime = image ? "image/png" : "text/html; charset=utf-8";
+                        if (args.Request.Uri == LogoAddress) image = logo;
+                        else if (tutorial && args.Request.Uri == MenuAddress) image = Resource("TutorialMenu.png");
+                        else if (tutorial && args.Request.Uri == LaughAddress) image = Resource("ShyHorseLaugh.png");
+                    }
+                    if (document || image != null)
+                    {
+                        var stream = new MemoryStream(image ?? page, false);
+                        string mime = document ? "text/html; charset=utf-8" : "image/png";
                         args.Response = env.CreateWebResourceResponse(stream, 200, "OK",
                             "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
                     }
@@ -178,19 +189,26 @@ namespace Matou
                 {
                     case "load":
                         if (loaded) return;
-                        Reply(new { type = "profile", profile = json.DeserializeObject(store.Load()),
-                                    glyphs = json.DeserializeObject(store.Glyphs()) });
+                        if (tutorial)
+                            Reply(new { type = "profile", tutorial = true, glyphs = json.DeserializeObject(ProfileCodec.Glyphs) });
+                        else
+                            Reply(new { type = "profile", profile = json.DeserializeObject(store.Load()),
+                                        glyphs = json.DeserializeObject(store.Glyphs()) });
                         loaded = true;
                         status.Hide();
                         browser.Focus();
                         break;
+                    case "closeTutorial":
+                        if (tutorial) BeginInvoke(new Action(Close));
+                        break;
                     case "save":
+                        if (tutorial) return;
                         store.Save(json.Serialize(request.profile));
                         dirty = false;
                         Reply(new { type = "saved" });
                         if (changed != null) changed();
                         break;
-                    case "dirty": dirty = request.value; break;
+                    case "dirty": dirty = !tutorial && request.value; break;
                     case "preview":
                     case "sample":
                     case "progress":

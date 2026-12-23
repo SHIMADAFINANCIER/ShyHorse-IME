@@ -44,13 +44,97 @@ namespace Matou
                 await page.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
         }
 
+        static Task GuideKey(string key)
+        {
+            return Eval("document.dispatchEvent(new KeyboardEvent('keydown',{key:'" + key +
+                "',bubbles:true,cancelable:true}))");
+        }
+
+        static async Task ExerciseTutorial(ProfileStore store)
+        {
+            // Leave the real editor open with its saved six-normal-candidate
+            // profile. The guide uses its own example and ordinary defaults.
+            var settings = page;
+            var files = new[] { "matou-profile.json", "matou-profile.json.bak", "matou-user.tsv" }
+                .ToDictionary(name => Path.Combine(Root, name), name => File.ReadAllBytes(Path.Combine(Root, name)));
+            using (var guide = new SettingsForm(null, store, Path.Combine(Root, "guide-web"), true))
+            {
+                guide.ShowInTaskbar = false;
+                guide.StartPosition = FormStartPosition.Manual;
+                guide.Location = new Point(-8000, -8000);
+                page = guide.Controls.OfType<WebView2>().Single();
+                guide.Show();
+                await Wait("q('#guide [data-begin]') && q('#guide .guide-tray img')?.naturalWidth > 0");
+                await Snapshot("tutorial-intro");
+                await Eval("click('#guide [data-begin]');click('[data-fill]')");
+                await Wait("q('[data-from]').value==='你家里人身体健康' && q('[data-to]').value==='你+里人身体健康' && !q('[data-expand]').disabled");
+                await Snapshot("tutorial-text");
+                await Eval("click('[data-expand]');for(const color of ['green','red'])" +
+                    "for(let i=0;i<3;++i)click('.adjust .'+color+' [data-add]')");
+                await Wait("document.querySelectorAll('.cell .target').length===8");
+                // Use the accessible click path to select each range and place it
+                // without assuming anything about DPI, cell width or window size.
+                await Eval(@"
+                    for (const row of [0,1]) {
+                      const letter = i => click('.letters button[data-side=""'+row+'""][data-index=""'+i+'""]');
+                      for (const [col,[first,last]] of [[0,0],[1,1],[2,3],[4,7]].entries()) {
+                        letter(first);
+                        if (last!==first) letter(last);
+                        click('.cell[data-row=""'+row+'""][data-col=""'+col+'""] .target');
+                      }
+                    }");
+                await Wait("Array.from(document.querySelectorAll('.cell .target'), el=>el.textContent).join('｜')===" +
+                    "'你｜你｜家｜+｜里人｜里人｜身体健康｜身体健康'");
+                await Snapshot("tutorial-grid");
+                await Eval("click('[data-follow]')");
+                await Wait("!q('.save').disabled && document.querySelectorAll('.cut[aria-pressed=true]').length===3");
+                await Snapshot("tutorial-split");
+                await Eval("click('.save')");
+                await GuideKey("Enter");
+                await Eval("click('[data-fill]')");
+                await Wait("q('.screen img')?.naturalWidth > 100");
+                await Snapshot("tutorial-chat");
+                await GuideKey("3");
+                await GuideKey("Tab");
+                foreach (var part in new[] { "你", "+", "里人", "身体健康" })
+                {
+                    if (part != "你") { await GuideKey("Enter"); await GuideKey(" "); }
+                    await Wait("q('.chat input').value==='" + part + "'");
+                    await GuideKey("Enter");
+                }
+                await Wait("Array.from(document.querySelectorAll('.sent span'),n=>n.textContent).join('｜')===" +
+                    "'你｜+｜里人｜身体健康' && q('#guide [data-finish]')?.hidden===false");
+                await Snapshot("tutorial-completed");
+            }
+            page = settings;
+            await Wait("q('[data-normal-count]').value==='6'");
+            foreach (var file in files)
+                if (!File.ReadAllBytes(file.Key).SequenceEqual(file.Value))
+                    throw new Exception("Tutorial changed profile data: " + file.Key);
+            Console.WriteLine("PASS tutorial grid, segmentation, four simulated messages and unchanged profile");
+        }
+
         static async Task Exercise(ProfileStore store)
         {
             await Wait("q('.lib-detail h3') && !q('#shy-dict-studio').inert");
             await Eval("window.logoCheck=new Image();logoCheck.src=getComputedStyle(q('.lib-name span')).backgroundImage.slice(5,-2)");
             await Wait("window.logoCheck?.naturalWidth===1254");
-            await Wait("q('.lib-detail h3').innerText==='你家里人身体健康' && q('.vrow .word').innerText==='你加里仁身体健康'");
+            await Wait("q('.lib-detail h3').innerText==='你家里人身体健康' && q('.vrow .word').textContent==='你│+│里人│身体健康'");
             await Snapshot("home");
+            await Eval("click('.vrow .lib-actions button')");
+            await Wait("q('[data-enable]').checked && q('.pieces').children.length===4");
+            await Eval("click('[data-key=Space]');click('[data-key=Tab]')");
+            await Wait("q('.chat input').value==='你'");
+            foreach (var part in new[] { "+", "里人", "身体健康" })
+            {
+                await Eval("click('[data-key=Enter]');click('[data-key=Enter]');click('[data-key=Space]')");
+                await Wait("q('.chat input').value==='" + part + "'");
+            }
+            await Eval("click('[data-key=Enter]')");
+            await Wait("Array.from(document.querySelectorAll('.sent span'),n=>n.textContent).join('｜')==='你｜+｜里人｜身体健康'");
+            await Eval("click('.back-home')");
+            await Wait("q('.lib-editor').hidden");
+            Console.WriteLine("PASS default preview and four manually sent trial messages");
             await Eval("click('.new-word');set('[data-from]','ABCD');set('[data-to]','④⚡🐉')");
             await Wait("q('.save').disabled && q('.entry-issue').innerText.includes('□')");
             await Eval("set('[data-to]','XYZM');click('[data-expand]');document.querySelectorAll('.cut')[1].click();document.querySelectorAll('.cut')[2].click()");
@@ -107,7 +191,7 @@ namespace Matou
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-8000,-8000);
                 form.Shown += async delegate {
-                    try { await Exercise(store); result=0; }
+                    try { await Exercise(store); await ExerciseTutorial(store); result=0; }
                     catch (Exception ex) { Console.Error.WriteLine(ex); }
                     finally { form.Dispose(); Application.ExitThread(); }
                 };

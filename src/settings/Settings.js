@@ -22,6 +22,7 @@
   const defaultMsg = '设置和词库仅保存在本机。';
   const origin = defaults.anchor;
   let profile, records = [], groupList = [], pending = null;
+  let tutorial, openTutorial;
   let anchor, positionDraft, lastPage = 'library', preferenceDraft, normalDraft;
   let changed = false, formDirty = false, editorDirty = false;
   let previewSeq = 0;
@@ -111,9 +112,15 @@
         for (let n = lo; n <= hi; n++)
           glyphs.add(n);
       }
-      attach(data.profile);
       shell.inert = false;
-      switchPage('library');
+      if (data.tutorial) {
+        // A separate window with a disposable practice dictionary, even on a fresh install.
+        attach({ ...defaults, groups: [{ id: 1, name: '练习词库' }], records: [] });
+        openTutorial();
+      } else {
+        attach(data.profile);
+        switchPage('library');
+      }
     }
     else if (data.type === 'general' && profile) {
       // 托盘只接管前两项，不覆盖用户正在编辑的另两项。
@@ -999,7 +1006,7 @@
       const cell = make('div', 'cell ' + colors[side] + (text ? '' : ' empty'));
       cell.dataset.row = side;
       cell.dataset.col = i;
-      const b = button(text || '拖入这里', captions[side] + '格 ' + (i + 1) + ' ' + (text || '空'), 'target', e => {
+      const b = button(text || '拖入这里', captions[side] + '格 ' + (i + 1) + ' ' + (text || '空'), 'target', () => {
         if (editing || gesture)
           return;
         if (sel)
@@ -1198,7 +1205,7 @@
 
     function focusChat() {
       input.focus({ preventScroll: true });
-      if (phase === 'menu')
+      if (phase === 'menu' && !tutorial)
         input.select();
     }
 
@@ -1208,6 +1215,7 @@
     }
 
     function drawTrial() {
+      if (tutorial && !tutorial.chatting) return;
       const total = parts.length, partsText = parts.join('｜'), n = step + 1;
       const seq = q('.pieces'), sent = q('.sent');
       screen.replaceChildren();
@@ -1321,6 +1329,7 @@
       }
       sent.classList.toggle('complete', phase === 'complete');
       sent.hidden = !messages.length;
+      if (tutorial) tutorial.promptChat(phase, step, parts);
     }
 
     function pickResult(alt) {
@@ -1336,7 +1345,7 @@
     };
 
     function press(k) {
-      if (editing)
+      if (editing || (tutorial && !tutorial.accepts(k)))
         return;
       const [send, commit, split, undoKey, cancel, next] = profile.keys;
       if (k === cancel && phase !== 'menu') {
@@ -1605,6 +1614,10 @@
     const newForm = q('.new-entry'), from = q('[data-from]'), to = q('[data-to]'), group = q('.group-select'), pinyin = q('[data-py]'), protect = q('[data-protected]'), expand = q('[data-expand]'), exit = q('.draft-exit');
 
     function trackEditor() {
+      if (tutorial) {
+        tutorial.guideEntry(editing, cols, parts);
+        return;
+      }
       editorDirty = !!context.baseline && signature() !== context.baseline;
       notifyChanges();
     }
@@ -1773,6 +1786,10 @@
     q('[data-abandon]').onclick = abandon;
 
     function storeEntry() {
+      if (tutorial) {
+        if (!save.disabled && !editing) tutorial.practice();
+        return;
+      }
       const { r, o } = context;
       const a = from.value.trim(), b = protect.checked ? '' : to.value.trim(), p = pinyin.value.toLowerCase().replace(/\s/g, ''), id = +group.value;
       const error = t => {
@@ -1839,13 +1856,25 @@
       });
     }
     save.onclick = storeEntry;
+    openTutorial = () => {
+      home.hidden = true;
+      tutorial = createTutorial({
+        shell, selectRange, hit, close: () => bridge.postMessage({ type: 'closeTutorial' }),
+        start: () => launch(null, null, false),
+        showCandidates: () => {
+          resetTrial();
+          input.value = spelling();
+          focusChat();
+        }
+      });
+    };
     for (const x of [from, to, pinyin])
       x.onkeydown = e => {
         if (!e.isComposing && e.key === 'Enter' && !save.disabled)
           storeEntry();
       };
     shell.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || e.isComposing || editor.hidden || e.target === input)
+      if (tutorial || e.key !== 'Escape' || e.isComposing || editor.hidden || e.target === input)
         return;
       if (!exit.hidden)
         q('[data-stay]').click();

@@ -98,7 +98,7 @@ internal static class NativeImeTest
                 throw new Exception("Mafu is not the current profile on the test form.");
             Console.WriteLine("PASS Windows activated 马头输入法 " + active.profile + " on the test window.");
             uint clip = GetClipboardSequenceNumber();
-            const string phrase = "你家里人身体健康", rewrite = "你加里仁身体健康";
+            const string phrase = "你家里人身体健康", rewrite = "你+里人身体健康";
             const string spelling = "nijialirenshentijiankang";
             if (args.Length == 1 && args[0] == "-manual")
             {

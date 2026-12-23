@@ -45,8 +45,14 @@ namespace Matou
         static int Signal(string mode)
         {
             EventWaitHandle existing;
-            if (!EventWaitHandle.TryOpenExisting(Id("ready"), out existing))
-                return mode == "--stop" ? 0 : 3;
+            // Setup can launch the guide just as the tray instance takes the
+            // mutex, before it has created its command events.
+            int retries = mode == "--tutorial" ? 40 : 0;
+            while (!EventWaitHandle.TryOpenExisting(Id("ready"), out existing))
+            {
+                if (retries-- == 0) return mode == "--stop" ? 0 : 3;
+                Thread.Sleep(50);
+            }
             using (existing)
             {
                 if (mode == "--check") return existing.WaitOne(1000) ? 0 : 3;
@@ -91,7 +97,8 @@ namespace Matou
                     return 0;
                 }
                 if (mode == "--stop" || mode == "--check") return Signal(mode);
-                if (mode != "" && mode != "--demo" && mode != "--settings") return 2;
+                bool tool = mode == "--settings" || mode == "--tutorial";
+                if (mode != "" && mode != "--demo" && !tool) return 2;
                 bool first;
                 using (var mutex = new Mutex(true, Id("active"), out first))
                 {
@@ -101,12 +108,13 @@ namespace Matou
                         Application.EnableVisualStyles();
                         Application.SetCompatibleTextRenderingDefault(false);
                         string key = ReadChannel();
-                        if (key == null && mode != "--settings") throw new FileNotFoundException("未找到候选通道配置。");
+                        if (key == null && !tool) throw new FileNotFoundException("未找到候选通道配置。");
                         using (var stop = new EventWaitHandle(false, EventResetMode.AutoReset, Id("stop")))
                         using (var demo = new EventWaitHandle(mode == "--demo", EventResetMode.AutoReset, Id("demo")))
                         using (var settings = new EventWaitHandle(mode == "--settings", EventResetMode.AutoReset, Id("settings")))
+                        using (var tutorial = new EventWaitHandle(mode == "--tutorial", EventResetMode.AutoReset, Id("tutorial")))
                         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, Id("ready")))
-                        using (var app = new PanelContext(key, stop, demo, settings))
+                        using (var app = new PanelContext(key, stop, demo, settings, tutorial))
                         {
                             ready.Set();
                             try { Application.Run(app); }
@@ -120,7 +128,7 @@ namespace Matou
             catch (Exception ex)
             {
                 Console.Error.WriteLine(ex.Message);
-                if (mode == "--demo" || mode == "--settings")
+                if (mode == "--demo" || mode == "--settings" || mode == "--tutorial")
                     MessageBox.Show("启动马头输入法失败。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 5;
             }
@@ -286,6 +294,17 @@ namespace Matou
                     e.Graphics.DrawEllipse(pen, x - d * .72f, mid - d * .72f, d * 1.44f, d * 1.44f);
                     e.Graphics.DrawEllipse(pen, x - d * .24f, mid - d * .24f, d * .48f, d * .48f);
                 }
+                else if (item.Name == "tutorial")
+                {
+                    // Open book.
+                    e.Graphics.DrawLines(pen, new[] {
+                        new Point(x, mid - d / 2), new Point(x - d, mid - d),
+                        new Point(x - d, mid + d / 2), new Point(x, mid + d),
+                        new Point(x + d, mid + d / 2), new Point(x + d, mid - d),
+                        new Point(x, mid - d / 2)
+                    });
+                    e.Graphics.DrawLine(pen, x, mid - d / 2, x, mid + d);
+                }
                 else if (item == e.ToolStrip.Items[e.ToolStrip.Items.Count - 1])
                 {
                     e.Graphics.DrawArc(pen, x - d, mid - d, 2 * d, 2 * d, -60, 300);
@@ -319,10 +338,10 @@ namespace Matou
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
-        readonly EventWaitHandle stop, demo, settings;
+        readonly EventWaitHandle stop, demo, settings, tutorial;
         readonly ToolStripMenuItem enabled = new ToolStripMenuItem("显示对局候选") { CheckOnClick = true };
         readonly ToolStripMenuItem segments = new ToolStripMenuItem("显示分段进度") { CheckOnClick = true };
-        SettingsForm settingsForm;
+        SettingsForm settingsForm, tutorialForm;
         CandidateOptions options = new CandidateOptions();
         readonly object gate = new object();
         readonly Stopwatch menuAge = new Stopwatch(), progressAge = new Stopwatch();
@@ -356,7 +375,7 @@ namespace Matou
                 new CandidateRow("N", "你既", "a li ren shen ti jian kang")
             };
             rows.RemoveRange(normalCount, rows.Count - normalCount);
-            if (normalCount < CandidateMenu.MaxRows) rows.Add(new CandidateRow("F", "你加里仁身体健康", ""));
+            if (normalCount < CandidateMenu.MaxRows) rows.Add(new CandidateRow("F", "你+里人身体健康", ""));
             foreach (int n in new[] { 2, 1, 3, 4 })
             {
                 if (rows.Count == CandidateMenu.MaxRows) break;
@@ -367,20 +386,28 @@ namespace Matou
             return new CandidateMenu(spelling, rows.ToArray());
         }
 
-        internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo, EventWaitHandle settings)
+        internal static void AddSettingsCommands(ContextMenuStrip menu, Action openSettings, Action openTutorial)
+        {
+            menu.Items.Add("设置…", null, delegate { openSettings(); }).Name = "settings";
+            menu.Items.Add("新手教程", null, delegate { openTutorial(); }).Name = "tutorial";
+        }
+
+        internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo, EventWaitHandle settings,
+                              EventWaitHandle tutorial)
         {
             this.stop = stop;
             this.demo = demo;
             this.settings = settings;
+            this.tutorial = tutorial;
             // Create a dispatcher target without ever showing a blank form.
             var handle = dispatcher.Handle;
             if (key != null)
             {
                 channel = new CandidatePipe(key, OnMenu, OnProgress);
                 channel.Start();
+                ReloadOptions();
             }
-            ReloadOptions();
-            menu.Items.Add("设置…", null, delegate { OpenSettings(); }).Name = "settings";
+            AddSettingsCommands(menu, OpenSettings, OpenTutorial);
             menu.Items.Add("预览候选窗", null, delegate { ShowDemo(); });
             // Assigning Checked during a reload must never save the profile.
             enabled.Click += delegate { SaveSwitch(0, enabled.Checked); };
@@ -446,28 +473,46 @@ namespace Matou
 
         void OpenSettings()
         {
+            if (channel == null && settingsForm == null) ReloadOptions();
+            OpenTool(false);
+        }
+
+        void OpenTutorial() { OpenTool(true); }
+
+        void ReleaseTool(SettingsForm form)
+        {
+            if (form == settingsForm) settingsForm = null;
+            if (form == tutorialForm) tutorialForm = null;
+            if (channel == null && settingsForm == null && tutorialForm == null && !disposed) ExitThread();
+        }
+
+        // Keep the practice session independent even while an editor has an
+        // unsaved draft. Each entry point reuses only its own window.
+        void OpenTool(bool guide)
+        {
+            var current = guide ? tutorialForm : settingsForm;
+            SettingsForm form = null;
             try
             {
-                if (settingsForm == null || settingsForm.IsDisposed)
+                if (current != null && !current.IsDisposed)
                 {
-                    settingsForm = new SettingsForm(ReloadOptions);
-                    settingsForm.FormClosed += delegate {
-                        settingsForm = null;
-                        if (channel == null && !disposed) ExitThread();
-                    };
-                    settingsForm.Show();
+                    if (current.WindowState == FormWindowState.Minimized)
+                        current.WindowState = FormWindowState.Normal;
+                    current.Activate();
+                    return;
                 }
-                else
-                {
-                    if (settingsForm.WindowState == FormWindowState.Minimized)
-                        settingsForm.WindowState = FormWindowState.Normal;
-                    settingsForm.Activate();
-                }
+                form = guide ? new SettingsForm(null, true) : new SettingsForm(ReloadOptions);
+                if (guide) tutorialForm = form;
+                else settingsForm = form;
+                form.FormClosed += delegate { ReleaseTool(form); };
+                form.Show();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("无法打开设置。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                if (channel == null) ExitThread();
+                string title = guide ? "新手教程" : "设置";
+                MessageBox.Show("无法打开" + title + "。\r\n" + ex.Message, "马头输入法", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (form != null) form.Dispose();
+                ReleaseTool(form);
             }
         }
 
@@ -651,6 +696,7 @@ namespace Matou
         void Tick(object sender, EventArgs args)
         {
             if (stop.WaitOne(0)) { RequestExit(); return; }
+            if (tutorial.WaitOne(0)) { OpenTutorial(); return; }
             if (settings.WaitOne(0)) { OpenSettings(); return; }
             if (demo.WaitOne(0)) { ShowDemo(); return; }
             if (preview)
@@ -659,7 +705,7 @@ namespace Matou
                 else if (options.General[1] && menuAge.ElapsedMilliseconds >= 2000 && panel.Displayed)
                 {
                     panel.Dismiss();
-                    string text = options.NormalCount < CandidateMenu.MaxRows ? "你加里仁｜身体健康" : "你家里人｜身体健康";
+                    string text = options.NormalCount < CandidateMenu.MaxRows ? "你｜+｜里人｜身体健康" : "你家里人｜身体健康";
                     progress.PresentProgress(previewArea, new[] { "预览 · 待确认", text,
                         options.ConfirmActions, options.CancelHint });
                 }
@@ -679,6 +725,7 @@ namespace Matou
                 clock.Stop(); clock.Dispose();
                 if (channel != null) channel.Dispose();
                 if (settingsForm != null) settingsForm.Dispose();
+                if (tutorialForm != null) tutorialForm.Dispose();
                 tray.Visible = false;
                 tray.Dispose(); menu.Dispose(); icon.Dispose(); panel.Dispose(); progress.Dispose(); dispatcher.Dispose();
             }

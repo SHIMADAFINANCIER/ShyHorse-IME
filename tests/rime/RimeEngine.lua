@@ -19,7 +19,9 @@ end
 -- corpus is exported only on an explicit ExportRime.ps1 -LegacyFixtures run.
 if data.words['你家里人身体健康'] then
   for key in pairs(data.words) do assert(key == '你家里人身体健康', 'unexpected bundled rule: ' .. key) end
-  assert(check('你家里人身体健康', '你加里仁身体健康', 1)[1].text == '你加里仁身体健康')
+  local source, rewrite = '你家里人身体健康', '你+里人身体健康'
+  assert(check(source, rewrite, 1)[1].text == rewrite)
+  assert(table.concat(data.presets[source][rewrite], '｜') == '你｜+｜里人｜身体健康')
   print('Single-rule release engine test passed.')
   return
 end
