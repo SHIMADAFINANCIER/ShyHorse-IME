@@ -129,7 +129,8 @@ namespace Matou
         int latestSelection;
         string[] latest;
         IntPtr target;
-        static readonly string[] Sample = { "没闪", "梅闪", "没⚡", "梅⚡" };
+        Rectangle previewArea;
+        static readonly string[] Sample = { "下路没闪", "下鹿没闪", "下路", "下鹿", "下", "下路没", "夏路" };
 
         internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo)
         {
@@ -155,7 +156,7 @@ namespace Matou
             menu.Items.Add(segments);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出候选窗", null, delegate { ExitThread(); });
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.4 分段输入", Visible=true };
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.5", Visible=true };
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
@@ -212,6 +213,13 @@ namespace Matou
             }
             bool renderMenu = updateMenu && !paused && selected >= 0 && rows != null && rows.Length > 0;
             bool renderProgress = updateProgress && showProgress && state != null;
+            // Confirmation replaces the menu. Don't wait for the subsequent
+            // hide packet if these updates are dispatched on different ticks.
+            if (updateProgress && state != null && state.Phase == "confirm")
+            {
+                renderMenu = false;
+                updateMenu = true;
+            }
             if (!renderMenu && !renderProgress)
             {
                 if (preview) return;
@@ -274,13 +282,12 @@ namespace Matou
             string position = "   " + state.Index + " / " + state.Total;
             switch (state.Phase)
             {
-                case "preview":
-                    return new[] { "可分 " + state.Total + " 段", state.Text,
-                        "按 8 或 Tab 逐段选择", "数字 1–7 照常选整句" };
                 case "pick":
-                    return new[] { "逐段选词" + position, "当前   " + state.Text,
-                        "已选   " + (state.Detail.Length == 0 ? "—" : state.Detail),
-                        "空格选中   退格返回   Esc 取消" };
+                    return new[] { "已选 " + state.Index + " 段", state.Detail,
+                        "剩余   " + state.Text, "退格撤销   Esc 取消" };
+                case "confirm":
+                    return new[] { "待确认   " + state.Total + " 段", state.Text,
+                        GameCandidateWindow.ConfirmActions, "退格撤销   Esc 取消" };
                 case "sent":
                     return new[] { "已上屏" + position, "当前   " + state.Text,
                         "下一段   " + state.Detail, "回车发送   Esc 取消" };
@@ -305,11 +312,8 @@ namespace Matou
             HideAll();
             preview = true;
             menuAge.Restart();
-            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            panel.Present(area, 1, Sample);
-            if (showProgress)
-                progress.PresentProgress(area, new[] { "预览 · 逐段选词   2 / 3", "当前   没闪",
-                    "已选   下鹿", "空格选中   退格返回   Esc 取消" });
+            previewArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+            panel.Present(previewArea, 2, Sample);
         }
         void HideMenu()
         {
@@ -338,7 +342,17 @@ namespace Matou
         {
             if (stop.WaitOne(0)) { ExitThread(); return; }
             if (demo.WaitOne(0)) { ShowDemo(); return; }
-            if (preview) { if (menuAge.ElapsedMilliseconds > 4000) HideAll(); return; }
+            if (preview)
+            {
+                if (menuAge.ElapsedMilliseconds >= 4000) HideAll();
+                else if (showProgress && menuAge.ElapsedMilliseconds >= 2000 && panel.Displayed)
+                {
+                    panel.Dismiss();
+                    progress.PresentProgress(previewArea, new[] { "预览 · 待确认", "下路｜没闪",
+                        GameCandidateWindow.ConfirmActions, "退格撤销   Esc 取消" });
+                }
+                return;
+            }
             if (target == IntPtr.Zero) return;
             if (GetForegroundWindow() != target || IsIconic(target)) { HideAll(); return; }
             if (menuAge.ElapsedMilliseconds >= 30000) HideMenu();

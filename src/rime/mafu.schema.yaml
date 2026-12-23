@@ -7,7 +7,7 @@ __patch:
   # Keep Luna's selector for ordinary pinyin. Only a leading digit starts a number.
   - "recognizer/patterns/mafu_number": "^[0-9][-+.=0-9A-Za-z]*$"
   - "engine/processors/@after 0": "lua_processor@*mafu_filter*literal_key"
-  # Explicit segmented selection takes priority only during a manual task.
+  # Remember actual prefix choices. Tab has meaning only after the last one.
   - "engine/processors/@before 0": "lua_processor@*mafu_filter*segments"
   - "engine/translators/@next": "lua_translator@*mafu_filter*literal"
   - mafu.custom:/patch?
@@ -15,8 +15,8 @@ __patch:
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.4"
-  description: "全拼后按 8 或 Tab 逐段选词，每次手动回车后用空格提取下一段。"
+  version: "0.5"
+  description: "整句与短词同页。逐词选完后，回车确认整句，Tab 分段，空格取下一段。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
 ascii_composer:

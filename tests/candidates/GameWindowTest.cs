@@ -22,6 +22,12 @@ internal static class GameWindowTest
     }
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetStyle(IntPtr window,int index);
     static void Require(bool yes, string why) { if (!yes) throw new Exception(why); }
+    static string[] Readout(string packet)
+    {
+        var progress = SegmentProgress.Parse(packet);
+        Require(progress != null, "rejected sample " + packet);
+        return PanelContext.Readout(progress);
+    }
     static void RefreshWindow()
     {
         var clock = Stopwatch.StartNew();
@@ -41,13 +47,21 @@ internal static class GameWindowTest
             Require(PanelContext.IsMatch("League of Legends"), "game process");
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
             var stages = new[] {
-                new[] { "可分 3 段", "下路 ｜ 没闪 ｜ 了", "按 8 或 Tab 逐段选择", "数字 1–7 照常选整句" },
-                new[] { "逐段选词   2 / 3", "当前    没闪", "已选    下鹿", "数字选词   空格原文   Esc 取消" },
-                new[] { "已上屏   1 / 3", "当前    下鹿", "下一段   没闪", "回车发送   Esc 取消" },
-                new[] { "等待提取   2 / 3", "下一段   没闪", "剩余   2 段", "打开聊天后按空格   Esc 取消" },
-                new[] { "已完成   3 / 3", "当前    了", "剩余   0 段", "回车发送" },
-                new[] { "已超时", "分段任务已清空", "", "重新输入拼音" }
+                Readout("P\tpick\t1\t2\twangwei\t我是"),
+                Readout("P\tpick\t2\t3\twei\t我是 ｜ 王"),
+                Readout("P\tconfirm\t3\t3\t我是 ｜ 王 ｜ 伟\t我是王伟"),
+                Readout("P\tsent\t1\t3\t我是\t王"),
+                Readout("P\tready\t2\t3\t王\t"),
+                Readout("P\tdone\t3\t3\t伟\t")
             };
+            Require(stages[0][0] == "已选 1 段" && stages[0][1] == "我是" && stages[0][2].Contains("wangwei"),
+                    "selection does not show the selected prefix and remainder");
+            Require(stages[2][1] == "我是 ｜ 王 ｜ 伟" && stages[2][2].Contains("Enter 整句") &&
+                    stages[2][2].Contains("Tab 分段") && stages[2][3].Contains("退格") && stages[2][3].Contains("Esc"),
+                    "confirmation instructions");
+            Require(SegmentProgress.Parse("P\tpreview\t1\t2\t旧版\t") == null &&
+                    SegmentProgress.Parse("P\tconfirm\t1\t3\t不完整\t") == null &&
+                    SegmentProgress.Parse("P\tpick\t32\t33\t超长\t内容") == null, "invalid packet accepted");
             foreach (var screen in new[] { new Size(1280, 720), new Size(1920, 1080) })
             {
                 Size firstSize = Size.Empty;
@@ -68,7 +82,7 @@ internal static class GameWindowTest
                 RefreshWindow();
                 var first = GetForegroundWindow();
                 Console.WriteLine("Displaying IME sample.");
-                panel.Present(area,1,new []{"下路没闪","下鹿没闪","下路没⚡","下鹿没⚡","下路眉山","下路","狭路"});
+                panel.Present(area,2,new []{"我是王伟","我是王维","我是","我市","我","沃","窝"});
                 RefreshWindow();
                 Require(panel.Displayed && IsWindowVisible(panel.Handle), "not visible");
                 var bounds = Bounds(handle);
@@ -85,6 +99,8 @@ internal static class GameWindowTest
                 Console.WriteLine("PASS topmost, no mouse hit and no focus change");
                 using (var progress = new GameCandidateWindow())
                 {
+                    Require(!progress.Displayed, "ordinary candidates should be shown alone");
+                    panel.Present(area,0,new[]{"王伟", "王维", "王", "往"});
                     progress.PresentProgress(area, stages[0]);
                     RefreshWindow();
                     var box = Bounds(progress.Handle);
@@ -102,6 +118,10 @@ internal static class GameWindowTest
                     progress.PresentProgress(area, new string[0]);
                     RefreshWindow();
                     Require(!progress.Displayed && !IsWindowVisible(progress.Handle) && panel.Displayed, "independent hide");
+                    panel.Dismiss();
+                    progress.PresentProgress(area, stages[2]);
+                    RefreshWindow();
+                    Require(!panel.Displayed && progress.Displayed && Bounds(progress.Handle) == box, "confirmation replaces menu");
                     Require(!progress.EverActivated && first == GetForegroundWindow(), "progress panel stole focus");
                     Console.WriteLine("PASS independent progress display, caching, refresh, hide and focus retention");
                 }

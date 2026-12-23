@@ -56,8 +56,11 @@ end
 local function filter(input, env)
   local first, added = true, {}
   local context = env.engine.context
-  if part_menu(context) then return end
   local raw = context.input
+  if supported(client(context)) and raw:match("^[a-z']+$") and not context:get_option('ascii_mode') then
+    mixed_menu(input, context, raw, env)
+    return
+  end
   for cand in input:iter() do
     local text = cand.text
     -- Identical words from the game phrase table and the built-in dictionary
@@ -86,11 +89,6 @@ end
 -- The progress panel uses the same private channel as the normal game menu.
 local channel = '__MATOU_PIPE_KEY__'
 local pipe = [[\\.\pipe\Matou.Candidates.]] .. channel
-local function client(ctx)
-  local app = (ctx:get_property('client_app') or ''):lower():match('[^/\\]+$')
-  return app
-end
-
 local function disconnect(env)
   local f = env.game_writer
   env.game_writer = nil
@@ -133,21 +131,16 @@ local function report(env, phase, index, total, text, detail)
 end
 
 local function update(env, ctx)
-  -- If Rime cancelled composition externally, forget any partial selections.
+  if env.rebuilding then return end
   local f = env.flow
-  if f and f.phase == 'pick' and (ctx.input ~= f.raw or ctx.composition:empty()) then
+  if f and (f.phase == 'pick' or f.phase == 'confirm') and
+      (ctx.input ~= f.raw or ctx.composition:empty()) then
     stop_flow(env, ctx)
   end
   if not env.panel then return end
   if client(ctx) ~= 'league of legends.exe' then disconnect(env); return end
-  if not env.flow then
-    local parts = plan(ctx)
-    if parts then
-      report(env, 'preview', 1, #parts, table.concat(parts, ' ｜ '))
-    elseif env.progress then
-      report(env)
-    end
-  end
+  if env.flow and env.flow.phase == 'confirm' then hide_menu(env); return end
+  if not env.flow and env.progress and ctx:is_composing() then report(env) end
   if ctx.composition:empty() then hide_menu(env); return end
   local seg = ctx.composition:back()
   if not seg then hide_menu(env); return end
@@ -172,11 +165,11 @@ local function segments(key, env)
   local ok, result = pcall(process_segments, key, env, client(ctx))
   if ok then return result end
   -- An unavailable optional panel must never trap users in selection mode.
-  local picking = env.flow and env.flow.phase == 'pick'
-  env.flow = nil
+  local picking = env.flow and (env.flow.phase == 'pick' or env.flow.phase == 'confirm')
+  env.flow, env.rebuilding = nil, false
   disconnect(env)
   if picking then
-    ctx:set_property('mafu_part', '')
+    clear_draft(ctx)
     ctx:clear()
     return accepted
   end

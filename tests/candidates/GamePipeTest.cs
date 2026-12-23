@@ -103,7 +103,7 @@ internal static class GamePipeTest
     }
     static IntPtr session;
     static readonly object Sync = new object();
-    static int received, selected = -1;
+    static int received, progressShown, selected = -1;
     static string[] rows = new string[0];
     static SegmentProgress progress;
     static void OnProgress(SegmentProgress sample)
@@ -112,12 +112,13 @@ internal static class GamePipeTest
         {
             received++;
             progress = sample;
+            if (sample != null) progressShown++;
             Monitor.PulseAll(Sync);
         }
     }
-    // Progress and menu packets arrive independently. Earlier prefixes can also
-    // produce previews, so wait for the expected text as well as the phase.
-    static void ExpectProgress(string phase, int index = 0, string text = "")
+    // Menu and progress packets arrive independently. Match the two-part
+    // fixture's full state so a stale selection cannot satisfy a later check.
+    static void ExpectProgress(string phase, int index = 0, string text = "", string detail = null)
     {
         var sw = Stopwatch.StartNew();
         lock (Sync)
@@ -126,11 +127,13 @@ internal static class GamePipeTest
             {
                 if (phase == null ? progress == null :
                     progress != null && progress.Phase == phase && progress.Index == index &&
-                    progress.Total == 2 && progress.Text.Contains(text)) return;
+                    progress.Total == 2 && progress.Text == text &&
+                    (detail == null || progress.Detail == detail)) return;
                 if (sw.ElapsedMilliseconds >= 1800)
                     throw new Exception("Expected " + (phase ?? "clear") + " " + index + " " + text +
                         ", got " + (progress == null ? "clear" :
-                        progress.Phase + " " + progress.Index + "/" + progress.Total + " " + progress.Text));
+                        progress.Phase + " " + progress.Index + "/" + progress.Total + " " +
+                        progress.Text + " [" + progress.Detail + "]"));
                 Monitor.Wait(Sync, 30);
             }
         }
@@ -149,18 +152,22 @@ internal static class GamePipeTest
     {
         int index;
         string[] expected = Native(out index);
+        WaitForMenu(label, index, expected);
+        return expected;
+    }
+    static void WaitForMenu(string label, int index, string[] expected)
+    {
         var sw = Stopwatch.StartNew();
         lock (Sync)
         {
             while (selected != index || rows == null || !rows.SequenceEqual(expected))
             {
                 Require(sw.ElapsedMilliseconds < 1400,
-                    label + ": latest event did not match RimeGetContext, wanted " + expected.Length +
+                    label + ": unexpected panel menu, wanted " + expected.Length +
                     " rows / " + index + ", got " + (rows == null ? -1 : rows.Length) + " / " + selected);
                 Monitor.Wait(Sync, 30);
             }
         }
-        return expected;
     }
     static string TakeCommit()
     {
@@ -184,8 +191,8 @@ internal static class GamePipeTest
         int unused;
         var menu = Native(out unused);
         if (phrase == "xialumeishan")
-            Require(menu.Length == 7 && menu[0] == "下路没闪" && menu[1] == "下鹿没闪" && menu[2] == "下路没⚡",
-                "The fixture did not load the expected Mafu menu.");
+            Require(menu.Length >= 3 && menu.Length <= 7 && menu[0] == "下路没闪" && menu[1] == "下鹿没闪",
+                    "First two complete candidates missing: " + string.Join(", ", menu));
         return menu;
     }
     static void Choose(string[] menu, int number)
@@ -206,28 +213,63 @@ internal static class GamePipeTest
         Thread.Sleep(120);
         lock (Sync) Require(received == 0, "An excluded client or disabled filter produced pipe traffic.");
     }
-    static void PickFirst(int trigger)
+    static void RequireMixed(string[] menu)
     {
-        TypeFixture("xialumeishan", true);
-        ExpectProgress("preview", 1, "没闪");
-        Press(trigger);
-        Require(TakeCommit() == "", "Entering segmented selection committed the phrase.");
-        ExpectProgress("pick", 1, "下路");
-        var first = CheckMenu("First segment");
-        Require(first.Length > 1 && first[0] == "下路" && first[1] == "下鹿", "Wrong first segment choices.");
-        Press('2');
-        Require(TakeCommit() == "", "First choice was committed before the last selection.");
-        ExpectProgress("pick", 2, "没闪");
-        var second = CheckMenu("Second segment");
-        Require(second.Length > 1 && second[0] == "没闪", "Wrong second segment choices.");
+        foreach (string word in new[] { "下路", "下鹿", "下" })
+            Require(Array.IndexOf(menu, word) >= 2, "Missing prefix " + word + ": " + string.Join(", ", menu));
+    }
+    static void Pick(string[] menu, string word)
+    {
+        int i = Array.IndexOf(menu, word);
+        Require(i >= 0 && i < 7, "Candidate unavailable: " + word + " in " + string.Join(", ", menu));
+        Press('1' + i);
+        Require(TakeCommit() == "", "Premature commit when selecting " + word);
+    }
+    static void ConfirmPhrase()
+    {
+        var first = TypeFixture("xialumeishan", true);
+        RequireMixed(first);
+        ExpectProgress(null);
+        Pick(first, "下鹿");
+        ExpectProgress("pick", 1, "meishan", "下鹿");
+        Pick(CheckMenu("Remaining spelling"), "没闪");
+        ExpectProgress("confirm", 2, "下鹿｜没闪", "下鹿没闪");
+        // Confirmation replaces the game menu, even if the native preedit still exists.
+        WaitForMenu("Confirmation", -1, new string[0]);
     }
 
     static void CheckSegments()
     {
         const int Return = 0xff0d, Tab = 0xff09, Escape = 0xff1b, Backspace = 0xff08;
-        PickFirst('8');
-        Press(' ');
-        Require(TakeCommit() == "下鹿", "Expected only the selected first segment.");
+        for (int i = 1; i <= 2; i++)
+        {
+            var menu = TypeFixture("xialumeishan", true);
+            RequireMixed(menu);
+            Choose(menu, i);
+            Require(CheckMenu("Whole selection").Length == 0, "Complete candidate left a menu.");
+            ExpectProgress(null);
+        }
+        // Neither of 0.4's shortcuts may start selection before a prefix is chosen.
+        foreach (int key in new[] { (int)'8', Tab })
+        {
+            TypeFixture("xialumeishan", true);
+            RimeProcessKey(session, key, 0);
+            CheckMenu("Before prefix selection");
+            Require(TakeCommit() == "", "Shortcut unexpectedly committed before a prefix was chosen.");
+            RimeClearComposition(session);
+            CheckMenu("Clear initial spelling");
+        }
+        lock (Sync) Require(progressShown == 0, "Progress appeared before a prefix was chosen.");
+        ConfirmPhrase();
+        Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "下鹿没闪",
+                "Enter should release the entire selection and pass through.");
+        ExpectProgress(null);
+        Require(CheckMenu("Whole Return").Length == 0, "Menu remained after Enter.");
+        Console.WriteLine("PASS direct whole candidates, mixed prefixes and confirmed whole Return");
+
+        ConfirmPhrase();
+        Press(Tab);
+        Require(TakeCommit() == "下鹿", "Tab should commit only the chosen first segment.");
         Require(CheckMenu("Selection complete").Length == 0, "Segment menu remained open.");
         ExpectProgress("sent", 1, "下鹿");
         Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
@@ -240,24 +282,32 @@ internal static class GamePipeTest
         Require(CheckMenu("After last segment").Length == 0, "Space opened a spurious candidate.");
         RimeProcessKey(session, Return, 0);
         Require(TakeCommit() == "", "A completed queue replayed input.");
-        Console.WriteLine("PASS preview, per-segment selection, Enter passthrough and Space retrieval");
+        Console.WriteLine("PASS Tab after confirmation, Enter passthrough and Space retrieval");
 
-        PickFirst(Tab);
+        ConfirmPhrase();
         Press(Backspace);
-        ExpectProgress("pick", 1, "下路");
-        Require(TakeCommit() == "" && CheckMenu("Previous part").First() == "下路", "Backspace did not rewind.");
+        ExpectProgress("pick", 1, "meishan", "下鹿");
+        Require(TakeCommit() == "" && CheckMenu("Undo last choice").Contains("没闪"), "Undo did not restore suffix.");
         Press(Backspace);
-        ExpectProgress("preview", 1, "没闪");
-        Require(TakeCommit() == "" && CheckMenu("Full phrase").First() == "下路没闪", "Missing original phrase.");
-        Press('8');
-        ExpectProgress("pick", 1, "下路");
+        ExpectProgress(null);
+        var full = CheckMenu("Undo prefix");
+        Require(TakeCommit() == "" && full.First() == "下路没闪", "Missing original phrase.");
+        RequireMixed(full);
+        Pick(full, "下鹿");
+        ExpectProgress("pick", 1, "meishan", "下鹿");
         Press(Escape);
         Require(TakeCommit() == "", "Escape committed a partial selection.");
         Require(CheckMenu("Cancelled selection").Length == 0, "Escape left a segment menu.");
         ExpectProgress(null);
 
-        PickFirst('8');
-        Press(' ');
+        ConfirmPhrase();
+        Press(Escape);
+        Require(TakeCommit() == "", "Escape committed the confirmation.");
+        ExpectProgress(null);
+        Require(CheckMenu("Cancelled confirmation").Length == 0, "Confirmation was not cleared.");
+
+        ConfirmPhrase();
+        Press(Tab);
         Require(TakeCommit() == "下鹿", "Missing first segment before cancellation.");
         Require(RimeProcessKey(session, Return, 0) == 0, "Enter was consumed.");
         ExpectProgress("ready", 2, "没闪");
@@ -275,7 +325,7 @@ internal static class GamePipeTest
             Choose(menu, index);
             CheckMenu("Ordinary numeric selection");
         }
-        Console.WriteLine("PASS Tab entry, Backspace, Escape during selection and retrieval, normal keys 1-7");
+        Console.WriteLine("PASS Backspace, Escape during selection, confirmation and retrieval, normal keys 1-7");
     }
     static void Run(string channel, bool enabled)
     {
@@ -288,7 +338,9 @@ internal static class GamePipeTest
             {
                 RimeSetProperty(session, "client_app", "league of legends.exe");
                 RimeProcessKey(session, 0xff0d, 0);
-                Choose(TypeFixture("xialumeishan", false), 2);
+                var menu = TypeFixture("xialumeishan", false);
+                RequireMixed(menu);
+                Choose(menu, 2);
                 CheckLiteral("A1", false, false);
                 NoEvents();
                 Console.WriteLine("PASS disabled channel: no events, native selection still works");
@@ -298,7 +350,10 @@ internal static class GamePipeTest
             {
                 RimeSetProperty(session, "client_app", app);
                 RimeProcessKey(session, 0xff0d, 0);
-                Choose(TypeFixture("xialumeishan", false), 2);
+                var menu = TypeFixture("xialumeishan", false);
+                if (app == "notepad.exe") RequireMixed(menu);
+                else Require(menu[2] == "下路没⚡", "Ordinary candidate order changed for " + app);
+                Choose(menu, 2);
             }
             NoEvents();
             Console.WriteLine("PASS no events from desktop apps, unknown apps or the client lobby");
@@ -321,7 +376,7 @@ internal static class GamePipeTest
             CheckLiteral("123", true, false);
             CheckLiteral("A1", true, false);
             Console.WriteLine("PASS uppercase, digits and mixed literal candidates, Space and Escape");
-            Choose(TypeFixture("xialumeishan", true), 3);
+            Choose(TypeFixture("xialumeishan", true), 1);
             Require(CheckMenu("Committed").Length == 0, "Menu remained after commit.");
             TypeFixture("biesongcaolichayan", true);
             RimeClearComposition(session);

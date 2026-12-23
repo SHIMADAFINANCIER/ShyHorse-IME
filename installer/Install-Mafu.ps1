@@ -244,4 +244,5 @@ if (!(Test-MafuAdministrator)) {
     Write-Output '安装程序当前有管理员权限。请在开始菜单打开「马头输入法游戏候选窗」，让它以普通权限运行。'
 }
 Write-Output ("马头输入法 {0} 已部署。按 Win + 空格选择「马头输入法」。" -f $mafuVersion)
-Write-Output '在对局聊天框输入 xialumeishan，按 8 或 Tab 逐段选词。操作详见「分段输入说明.txt」。'
+Write-Output '试打 xialumeishan。整句和短词在同一候选栏。逐词选完后，按 Enter 提交整句，或按 Tab 分段上屏。'
+Write-Output '分段时，每次手动发送后重新打开聊天框，按空格取下一段。详见「分段输入说明.txt」。'

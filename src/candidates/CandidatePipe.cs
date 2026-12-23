@@ -14,7 +14,7 @@ namespace Matou
     internal sealed class SegmentProgress
     {
         static readonly Regex Packet = new Regex(
-            @"\AP\t(preview|pick|sent|ready|done)\t([1-9][0-9]?)\t([1-9][0-9]?)\t([^\p{Cc}\u2028\u2029]{1,1536})\t([^\p{Cc}\u2028\u2029]{0,1536})\z");
+            @"\AP\t(pick|confirm|sent|ready|done)\t([1-9][0-9]?)\t([1-9][0-9]?)\t([^\p{Cc}\u2028\u2029]{1,1536})\t([^\p{Cc}\u2028\u2029]{0,1536})\z");
         internal readonly string Phase, Text, Detail;
         internal readonly int Index, Total;
 
@@ -31,7 +31,11 @@ namespace Matou
             var match = Packet.Match(line);
             if (!match.Success) return null;
             var value = new SegmentProgress(match.Groups);
-            return value.Index <= value.Total && value.Total <= 32 ? value : null;
+            if (value.Index > value.Total || value.Total > 32) return null;
+            // While picking, the final number of pieces isn't known yet.
+            if (value.Phase == "pick" && value.Total != value.Index + 1) return null;
+            if (value.Phase == "confirm" && value.Index != value.Total) return null;
+            return value;
         }
     }
 

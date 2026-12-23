@@ -17,6 +17,7 @@ namespace Matou
         private const int NoActivate = 0x08000000, ToolWindow = 0x80;
         private const int Transparent = 0x20, Layered = 0x80000;
         private const int FrameRadius = 12;
+        internal const string ConfirmActions = "Enter 整句       Tab 分段";
         private Bitmap frame;
         private string[] lastRows;
         private Rectangle lastBounds;
@@ -151,10 +152,12 @@ namespace Matou
             int y = gameBounds.Top + Math.Max(0, gameBounds.Height * 63 / 100 - PanelHeight(h, 7));
             if (progress)
             {
-                // Leave room for all seven candidates even while the menu is closed.
-                int top = gameBounds.Top + Math.Max(6, gameBounds.Height / 40);
-                if (top + frame.Height + h / 2 > y)
+                // Anchor the readout directly above the candidate list. Keep it
+                // in the same place when the list closes for confirmation.
+                int top = y - frame.Height - h / 3;
+                if (top < gameBounds.Top + 6)
                 {
+                    top = gameBounds.Top + 6;
                     x = Math.Max(gameBounds.Left, gameBounds.Right - frame.Width - h / 2);
                     if (x < gameBounds.Left + gameBounds.Width / 38 + Math.Max(180, gameBounds.Width * 2 / 5))
                         top = gameBounds.Bottom - frame.Height - 6;
@@ -262,7 +265,7 @@ namespace Matou
                 }
                 int left = Horse.Value == null ? pad : pad + h;
                 int split = width / 2;
-                TextRenderer.DrawText(g, "马头输入法 · 0.4", title,
+                TextRenderer.DrawText(g, "马头输入法 · 0.5", title,
                     new Rectangle(left, 0, split - left, header), soft, Format);
                 TextRenderer.DrawText(g, rows[0], title,
                     new Rectangle(split, 0, width - split - pad, header), amber, Format | TextFormatFlags.Right);
@@ -276,12 +279,12 @@ namespace Matou
                     int.TryParse(words[words.Length - 2], out at) && int.TryParse(words[words.Length - 1], out total) &&
                     at > 0 && at <= total)
                     g.FillRectangle(fill, pad, header, (int)Math.Round(length * ((double)at / total)), thickness);
-                for (int i = 1; i <= 2; ++i)
-                {
-                    var rect = new Rectangle(pad, header + h / 6 + (i - 1) * row, length, row);
-                    TextRenderer.DrawText(g, rows[i], i == 1 ? main : normal, rect,
-                        i == 1 ? Color.FromArgb(255, 241, 222) : Color.FromArgb(213, 216, 230), Format);
-                }
+                var rect = new Rectangle(pad, header + h / 6, length, row);
+                TextRenderer.DrawText(g, rows[1], main, rect, Color.FromArgb(255, 241, 222), Format);
+                rect.Y += row;
+                bool confirming = rows[2] == ConfirmActions;
+                TextRenderer.DrawText(g, rows[2], confirming ? title : normal, rect,
+                    confirming ? amber : Color.FromArgb(213, 216, 230), Format);
                 g.DrawLine(line, pad, footer, width - pad, footer);
                 TextRenderer.DrawText(g, rows[3], hint,
                     new Rectangle(pad, footer, length, height - footer), soft, Format);

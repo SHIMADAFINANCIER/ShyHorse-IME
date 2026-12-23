@@ -171,7 +171,7 @@ internal static class RimeTest
         finally { RimeSetOption(id, "ascii_mode", 0); }
         Console.WriteLine("PASS A-Z, 0-9, mixed text, editing, Caps Lock, keypad, shortcuts and ASCII mode");
     }
-    private const int Return = 0xff0d, Escape = 0xff1b;
+    private const int Return = 0xff0d, Escape = 0xff1b, Tab = 0xff09, Back = 0xff08;
     private static void SegmentKey(IntPtr id, int key, string expected = "")
     {
         bool handled = RimeProcessKey(id, key, 0) != 0;
@@ -179,20 +179,25 @@ internal static class RimeTest
         Require(handled == (key != Return) && text == expected,
                 "Segment key " + key + ": handled=" + handled + ", expected '" + expected + "', got '" + text + "'.");
     }
+    private static void Spell(IntPtr id, string spelling)
+    {
+        foreach (char c in spelling) SegmentKey(id, c);
+    }
+    private static void Pick(IntPtr id, string text)
+    {
+        var items = MenuTexts(id, false);
+        int slot = Array.IndexOf(items, text);
+        Require(slot >= 0 && slot < 7, "Missing '" + text + "' in: " + string.Join(", ", items));
+        SegmentKey(id, '1' + slot);  // Even the final choice waits for Enter or Tab.
+    }
     private static void PrepareSegments(IntPtr id)
     {
-        foreach (char c in "biesongcaolichayan") SegmentKey(id, c);
-        SegmentKey(id, '8');
-        var menu = MenuTexts(id, false);
-        Require(menu.Length >= 2 && menu[0] == "别送" && menu[1] == "别宋", "Wrong first segment.");
-        SegmentKey(id, '2');
-        menu = MenuTexts(id, false);
-        Require(menu.Length >= 1 && menu[0] == "草里", "Wrong second segment.");
-        SegmentKey(id, ' ');
-        menu = MenuTexts(id, false);
-        Require(menu.Length >= 2 && menu[0] == "插眼" && menu[1] == "叉眼", "Wrong third segment.");
-        SegmentKey(id, '2', "别宋");
-        Require(MenuTexts(id, false).Length == 0, "Segment menu not closed.");
+        Spell(id, "xialumeishan");
+        Pick(id, "下路");
+        Pick(id, "没");
+        Pick(id, "闪");
+        SegmentKey(id, Tab, "下路");
+        Require(MenuTexts(id, false).Length == 0, "Menu not closed after Tab.");
         SegmentKey(id, ' ');  // No advance until Return, even on repeated Space.
         SegmentKey(id, Return);
     }
@@ -205,6 +210,50 @@ internal static class RimeTest
     private static void CheckSegments(IntPtr id)
     {
         RimeSetProperty(id, "client_app", "notepad.exe");
+        // A whole result still commits in a single keystroke.
+        Check(id, "xialumeishan", 1, true);
+        Check(id, "xialumeishan", 2, true);
+
+        Spell(id, "xialumeishan");
+        Pick(id, "下鹿");
+        Pick(id, "没闪");
+        SegmentKey(id, Back);
+        Require(Array.IndexOf(MenuTexts(id, false), "没闪") >= 0, "Undo did not restore the last selection.");
+        SegmentKey(id, Back);
+        Pick(id, "下路");
+        Pick(id, "没闪");
+        SegmentKey(id, Return, "下路没闪");
+        CheckIdleSpace(id);
+
+        Spell(id, "xialumeishan");
+        Pick(id, "下鹿");
+        Pick(id, "没闪");
+        SegmentKey(id, Return, "下鹿没闪");
+        CheckIdleSpace(id);
+
+        // Only the requested prefix is fixed. The rest may vary with dictionary ranking.
+        Spell(id, "wo'shi'wang'wei");
+        Pick(id, "我是");
+        var suffix = MenuTexts(id, false);
+        Require(suffix.Length > 0 && !suffix[0].StartsWith("我是"), "Prefix did not advance the spelling.");
+        Pick(id, suffix[0]);
+        SegmentKey(id, Escape);
+        CheckIdleSpace(id);
+        // A prefix can also be chosen before the spelling is complete.
+        Spell(id, "woshiw");
+        Pick(id, "我是");
+        Spell(id, "angwei");
+        Pick(id, "王伟");
+        SegmentKey(id, ' ', "我是王伟"); // Commit only, no Return.
+        CheckIdleSpace(id);
+        Spell(id, "xialumeishan");
+        Pick(id, "下路");
+        Pick(id, "没闪");
+        Require(RimeProcessKey(id, 0xff8d, 0) == 0 && TakeCommit(id) == "下路没闪" &&
+                TakeCommit(id) == "" && MenuTexts(id, false).Length == 0, "Keypad Enter or duplicate commit.");
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS mixed menu, prefix selection, undo, cancel, whole commit and Return passthrough");
+
         PrepareSegments(id);
         var other = RimeCreateSession();
         try
@@ -219,10 +268,10 @@ internal static class RimeTest
         finally { if (other != IntPtr.Zero) RimeDestroySession(other); }
 
         // Reopening chat may deliver no key to Rime. The next event is Space.
-        SegmentKey(id, ' ', "草里");
+        SegmentKey(id, ' ', "没");
         SegmentKey(id, ' ');
         SegmentKey(id, Return);
-        SegmentKey(id, ' ', "叉眼");
+        SegmentKey(id, ' ', "闪");
         SegmentKey(id, Return);
         CheckIdleSpace(id);
 
