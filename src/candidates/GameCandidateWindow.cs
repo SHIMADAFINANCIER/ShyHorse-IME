@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Drawing.Text;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,10 +16,18 @@ namespace Matou
     {
         private const int NoActivate = 0x08000000, ToolWindow = 0x80;
         private const int Transparent = 0x20, Layered = 0x80000;
-        private const int FrameRadius = 12;
+        // Six rows in 0.6. Legacy plain-text packets may contain seven.
+        private const int LegacyLimit = 7;
+        private static readonly Color Gold = Color.FromArgb(227, 194, 127);
+        private static readonly Color Rule = Color.FromArgb(169, 134, 70);
+        private static readonly Color Changed = Color.FromArgb(255, 210, 122);
+        private static readonly Color Paper = Color.FromArgb(238, 232, 215);
+        private static readonly Color Muted = Color.FromArgb(187, 197, 194);
+        private static readonly Color Cyan = Color.FromArgb(8, 200, 203);
         internal const string ConfirmActions = "Enter 整句       Tab 分段";
         private Bitmap frame;
-        private string[] lastRows;
+        private CandidateMenu lastMenu;
+        private string[] lastProgress;
         private Rectangle lastBounds;
         private int lastIndex, lastHeight;
         internal bool Displayed { get; private set; }
@@ -81,7 +89,8 @@ namespace Matou
 
         private void Forget()
         {
-            lastRows = null;
+            lastMenu = null;
+            lastProgress = null;
             if (frame != null) { frame.Dispose(); frame = null; }
         }
         public void Dispose()
@@ -96,52 +105,64 @@ namespace Matou
             Displayed = false;
             Forget();
         }
-        // Font and row heights are in device pixels. Scale with both the
-        // display and DPI, capping the panel at 7 x 34 + 52 px at 1440p.
-        private static int RowHeight(int height, float dpi)
+        // Use physical pixel sizes. On a very short surface, reserve room for
+        // the progress panel under the 63% line when it cannot fit above.
+        private static int RowHeight(int width, int height, float dpi)
         {
             double cap = Math.Max(24, Math.Min(58, 34 + (height - 1440) / 64.0));
-            return (int)Math.Round(Math.Min(cap, Math.Max(height / 44.0, 28 * dpi / 96.0)));
+            return Math.Max(18, Math.Min(Math.Min(width / 9, height / 17),
+                (int)Math.Round(Math.Min(cap, Math.Max(height / 44.0, 28 * dpi / 96.0)))));
         }
 
-        private bool Unchanged(Rectangle bounds, int index, string[] rows, int rowHeight)
+        private bool Unchanged(CandidateMenu menu, string[] progress)
         {
-            if (frame == null || bounds != lastBounds || index != lastIndex ||
-                rowHeight != lastHeight || lastRows.Length != Math.Min(7, rows.Length)) return false;
-            for (int i = 0; i < lastRows.Length; i++)
-                if (!string.Equals(lastRows[i], rows[i], StringComparison.Ordinal)) return false;
+            if (progress != null)
+            {
+                if (lastProgress == null) return false;
+                for (int i = 0; i < progress.Length; i++)
+                    if (lastProgress[i] != progress[i]) return false;
+                return true;
+            }
+            if (lastMenu == null || lastMenu.Spelling != menu.Spelling ||
+                lastMenu.Rows.Length != menu.Rows.Length) return false;
+            for (int i = 0; i < menu.Rows.Length; i++)
+            {
+                CandidateRow a = lastMenu.Rows[i], b = menu.Rows[i];
+                if (a.Text != b.Text || a.Kind != b.Kind || a.Tail != b.Tail) return false;
+            }
             return true;
         }
 
-        internal void Present(Rectangle gameBounds, int selected, string[] rows)
+        internal void Present(Rectangle gameBounds, int selected, CandidateMenu menu)
         {
-            PresentCore(gameBounds, selected, rows, false);
+            PresentCore(gameBounds, selected, menu, null);
         }
 
         internal void PresentProgress(Rectangle gameBounds, string[] rows)
         {
-            PresentCore(gameBounds, -2, rows, true);
+            PresentCore(gameBounds, -2, null, rows);
         }
 
-        private void PresentCore(Rectangle gameBounds, int selected, string[] rows, bool progress)
+        private void PresentCore(Rectangle gameBounds, int selected, CandidateMenu menu, string[] progress)
         {
             if (Handle == IntPtr.Zero) return;
-            if (rows == null || rows.Length == 0 || (progress && rows.Length != 4) ||
-                gameBounds.Width < 200 || gameBounds.Height < 360)
+            if (gameBounds.Width < 200 || gameBounds.Height < 360 ||
+                (progress != null ? progress.Length != 4 :
+                    menu == null || menu.Rows.Length == 0 || menu.Rows.Length > LegacyLimit))
             {
                 Dismiss();
                 return;
             }
             int h;
-            using (var g = Graphics.FromHwnd(Handle)) h = RowHeight(gameBounds.Height, g.DpiY);
-            if (Unchanged(gameBounds, selected, rows, h)) return;
-            var snapshot = new string[Math.Min(rows.Length, 7)];
-            Array.Copy(rows, snapshot, snapshot.Length);
-            var next = progress ? RenderProgress(gameBounds.Width, h, snapshot)
-                                : Render(gameBounds.Width, h, selected, snapshot);
+            using (var g = Graphics.FromHwnd(Handle)) h = RowHeight(gameBounds.Width, gameBounds.Height, g.DpiY);
+            if (frame != null && lastBounds == gameBounds && selected == lastIndex &&
+                h == lastHeight && Unchanged(menu, progress)) return;
+            Bitmap next = progress != null ? RenderProgress(gameBounds.Width, h, progress)
+                                           : Render(gameBounds.Width, h, selected, menu);
             Forget();
             frame = next;
-            lastRows = snapshot;
+            if (menu != null) lastMenu = new CandidateMenu(menu.Spelling, (CandidateRow[])menu.Rows.Clone());
+            if (progress != null) lastProgress = (string[])progress.Clone();
             lastIndex = selected;
             lastBounds = gameBounds;
             lastHeight = h;
@@ -149,8 +170,8 @@ namespace Matou
             // Keep the lower-left chat area clear and anchor the first row so
             // that shorter menus do not jump down as the syllables change.
             int x = gameBounds.Left + Math.Min(gameBounds.Width - frame.Width, gameBounds.Width / 38);
-            int y = gameBounds.Top + Math.Max(0, gameBounds.Height * 63 / 100 - PanelHeight(h, 7));
-            if (progress)
+            int y = gameBounds.Top + Math.Max(0, gameBounds.Height * 63 / 100 - h * 17 / 2);
+            if (progress != null)
             {
                 // Anchor the readout directly above the candidate list. Keep it
                 // in the same place when the list closes for confirmation.
@@ -165,7 +186,7 @@ namespace Matou
                 y = top;
             }
             var target = new Rectangle(x, y, frame.Width, frame.Height);
-            using (var shape = Round(new RectangleF(0, 0, target.Width, target.Height), Radius(h)))
+            using (var shape = Corners(0, target.Width, target.Height, h))
             using (var mask = new Region(shape))
             using (var dc = Graphics.FromHwnd(Handle))
             {
@@ -177,17 +198,15 @@ namespace Matou
             if (Displayed) InvalidateRect(Handle, IntPtr.Zero, false);
             else Forget();
         }
-        private static float Radius(int h) { return FrameRadius * h / 32f; }
-        private static int PanelHeight(int h, int count) { return h * count + h * 3 / 2; }
-        private static GraphicsPath Round(RectangleF r, float radius)
+        private static GraphicsPath Corners(float inset, int w, int height, int h)
         {
+            float cut = Math.Max(4, h * .22f), r = w - inset, b = height - inset;
             var path = new GraphicsPath();
-            float d = radius * 2;
-            path.AddArc(r.Left, r.Top, d, d, 180, 90);
-            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
-            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
+            path.AddPolygon(new[] {
+                new PointF(cut, inset), new PointF(r - cut, inset), new PointF(r, cut),
+                new PointF(r, b - cut), new PointF(r - cut, b), new PointF(cut, b),
+                new PointF(inset, b - cut), new PointF(inset, cut)
+            });
             return path;
         }
 
@@ -220,153 +239,266 @@ namespace Matou
         private const TextFormatFlags Format = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
-        internal static Bitmap Preview(int screenWidth, int screenHeight, int selected, string[] rows)
+        internal static Bitmap Preview(int screenWidth, int screenHeight, int selected, CandidateMenu menu)
         {
-            if (rows == null || rows.Length == 0) return new Bitmap(1, 1);
-            return Render(screenWidth, RowHeight(screenHeight, 96f), selected, rows);
+            if (menu == null || menu.Rows.Length == 0 || menu.Rows.Length > LegacyLimit) return new Bitmap(1, 1);
+            return Render(screenWidth, RowHeight(screenWidth, screenHeight, 96f), selected, menu);
         }
 
         internal static Bitmap PreviewProgress(int screenWidth, int screenHeight, string[] rows)
         {
             if (rows == null || rows.Length != 4) return new Bitmap(1, 1);
-            return RenderProgress(screenWidth, RowHeight(screenHeight, 96f), rows);
+            return RenderProgress(screenWidth, RowHeight(screenWidth, screenHeight, 96f), rows);
         }
 
-        private static Bitmap RenderProgress(int screenWidth, int h, string[] rows)
+        private static Font Face(int h, double scale, bool bold)
         {
-            // A stable footprint keeps the two windows still as segments change.
-            int width = Math.Min(screenWidth - 12, h * 12);
-            int pad = h / 2, header = h * 5 / 4, row = h * 7 / 8;
-            int height = header + h / 3 + row * 2 + h * 7 / 6;
-            int footer = height - h * 7 / 6;
-            var amber = Color.FromArgb(255, 180, 101);
-            var soft = Color.FromArgb(183, 187, 203);
-            var image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(image))
-            using (var body = Round(new RectangleF(.55f, .55f, width - 1.1f, height - 1.1f), Radius(h)))
-            using (var background = new SolidBrush(Color.FromArgb(23, 24, 31)))
-            using (var border = new Pen(Color.FromArgb(83, 80, 84)))
-            using (var line = new Pen(Color.FromArgb(53, 55, 67)))
-            using (var fill = new SolidBrush(amber))
-            using (var track = new SolidBrush(line.Color))
-            using (var title = new Font("Microsoft YaHei UI", (float)Math.Round(h * .46), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var main = new Font("Microsoft YaHei UI", (float)Math.Round(h * .60), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var normal = new Font("Microsoft YaHei UI", (float)Math.Round(h * .50), FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var hint = new Font("Microsoft YaHei UI", (float)Math.Round(h * .46), FontStyle.Regular, GraphicsUnit.Pixel))
+            return new Font("Microsoft YaHei UI", Math.Max(11, (int)Math.Round(h * scale)),
+                bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+
+        private static int Measure(Graphics g, string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            return TextRenderer.MeasureText(g, text, font, new Size(32767, 1024),
+                Format & ~TextFormatFlags.EndEllipsis).Width;
+        }
+
+        private static void Write(Graphics g, string text, Font font, Rectangle rect, Color color,
+            TextFormatFlags align = TextFormatFlags.Left)
+        {
+            if (rect.Width > 0 && !string.IsNullOrEmpty(text))
+                TextRenderer.DrawText(g, text, font, rect, color, Format | align);
+        }
+
+        // Both surfaces share their clipped corners, outline, horse and header.
+        private static void Panel(Graphics g, int width, int height, int h, string heading, string status, bool spelling)
+        {
+            int header = h * 5 / 4, pad = h * 2 / 5, icon = h * 3 / 4;
+            var bounds = new Rectangle(0, 0, width, height);
+            using (var body = Corners(.5f, width, height, h))
+            using (var background = new LinearGradientBrush(bounds, Color.FromArgb(7,30,42), Color.FromArgb(4,19,29), 60f))
+            using (var chrome = new LinearGradientBrush(bounds, Color.FromArgb(10,36,48), Color.FromArgb(7,28,40), 0f))
+            using (var edge = new LinearGradientBrush(bounds, Color.FromArgb(195,159,96), Color.FromArgb(123,99,57), 45f))
+            using (var border = new Pen(edge))
+            using (var separator = new Pen(Color.FromArgb(54,73,68)))
+            using (var title = Face(h, .49, true))
+            using (var hint = Face(h, .4, false))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.FillPath(background, body);
+                g.SetClip(body);
+                g.FillRectangle(chrome, 0, 0, width, header);
+                g.ResetClip();
                 g.DrawPath(border, body);
-                int icon = h * 3 / 4;
+                g.DrawLine(separator, 1, header, width - 2, header);
+                int left = pad;
                 if (Horse.Value != null)
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.DrawImage(Horse.Value, new Rectangle(pad, (header - icon) / 2, icon, icon));
+                    left += icon + h / 4;
                 }
-                int left = Horse.Value == null ? pad : pad + h;
-                int split = width / 2;
-                TextRenderer.DrawText(g, "马头输入法 · 0.5", title,
-                    new Rectangle(left, 0, split - left, header), soft, Format);
-                TextRenderer.DrawText(g, rows[0], title,
-                    new Rectangle(split, 0, width - split - pad, header), amber, Format | TextFormatFlags.Right);
-                int length = width - 2 * pad;
-                int thickness = Math.Max(2, h / 12);
-                g.FillRectangle(track, pad, header, length, thickness);
-                // Status labels without a fraction simply use the divider.
-                string[] words = (rows[0] ?? "").Split(new[] { ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
-                int at, total;
-                if (words.Length >= 2 && rows[0].Contains("/") &&
-                    int.TryParse(words[words.Length - 2], out at) && int.TryParse(words[words.Length - 1], out total) &&
-                    at > 0 && at <= total)
-                    g.FillRectangle(fill, pad, header, (int)Math.Round(length * ((double)at / total)), thickness);
-                var rect = new Rectangle(pad, header + h / 6, length, row);
-                TextRenderer.DrawText(g, rows[1], main, rect, Color.FromArgb(255, 241, 222), Format);
-                rect.Y += row;
-                bool confirming = rows[2] == ConfirmActions;
-                TextRenderer.DrawText(g, rows[2], confirming ? title : normal, rect,
-                    confirming ? amber : Color.FromArgb(213, 216, 230), Format);
+                int end = width - pad - Measure(g, status, hint);
+                Write(g, status, hint, new Rectangle(end, 0, width - pad - end, header), Gold, TextFormatFlags.Right);
+                int space = end - left - h / 3;
+                Write(g, heading, title, new Rectangle(left, 0, space, header), Gold);
+                int length = Measure(g, heading, title);
+                if (spelling && length + 3 < space)
+                    using (var pen = new Pen(Cyan))
+                        g.DrawLine(pen, left + length + 2, header / 2 - h / 4, left + length + 2, header / 2 + h / 4);
+            }
+        }
+
+        private static void Selection(Graphics g, Rectangle rect, int h)
+        {
+            using (var fill = new LinearGradientBrush(rect, Color.FromArgb(8,64,79), Color.FromArgb(9,40,52), 0f))
+            using (var accent = new SolidBrush(Cyan))
+            {
+                g.FillRectangle(fill, rect);
+                g.FillRectangle(accent, rect.Left, rect.Top, Math.Max(2, h / 13), rect.Height);
+            }
+        }
+
+        private static Bitmap RenderProgress(int screenWidth, int h, string[] rows)
+        {
+            int width = Math.Min(screenWidth - 12, h * 11);
+            int pad = h * 2 / 5, header = h * 5 / 4, footer = h * 5, height = h * 6;
+            int length = width - 2 * pad;
+            bool confirm = rows[2] == ConfirmActions;
+            var image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(image))
+            using (var main = Face(h, .58, true))
+            using (var text = Face(h, .46, false))
+            using (var hint = Face(h, .41, false))
+            using (var line = new Pen(Rule))
+            {
+                Panel(g, width, height, h, rows[0], "分段", false);
+                if (confirm)
+                {
+                    Write(g, rows[1], main, new Rectangle(pad, header, length, h), Paper, TextFormatFlags.HorizontalCenter);
+                    string[] keys = { "Tab", "空格", "Enter" };
+                    string[] actions = { "分段上屏", "整句上屏", "整句上屏并回车" };
+                    using (var fill = new SolidBrush(Color.FromArgb(12,38,50)))
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        int y = header + h + i * h * 9 / 10;
+                        var rect = new Rectangle(pad, y, length, h * 4 / 5);
+                        if (i == 0) Selection(g, rect, h); else g.FillRectangle(fill, rect);
+                        var key = new Rectangle(pad + h / 4, y + h / 10, h * 8 / 5, rect.Height - h / 5);
+                        g.DrawRectangle(line, key);
+                        Write(g, keys[i], hint, key, Gold, TextFormatFlags.HorizontalCenter);
+                        Write(g, actions[i], text, new Rectangle(pad + h * 2, y, length - h * 2, rect.Height), Paper);
+                    }
+                }
+                else
+                {
+                    string[] words = (rows[0] ?? "").Split(new[] { ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                    int at, total;
+                    if (words.Length >= 2 && rows[0].Contains("/") &&
+                        int.TryParse(words[words.Length - 2], out at) && int.TryParse(words[words.Length - 1], out total) &&
+                        at > 0 && at <= total)
+                        using (var fill = new SolidBrush(Cyan))
+                            g.FillRectangle(fill, pad, header, length * at / total, Math.Max(2, h / 12));
+                    Write(g, rows[1], main, new Rectangle(pad, header + h / 2, length, h * 3 / 2), Paper);
+                    Write(g, rows[2], text, new Rectangle(pad, header + h * 2, length, h), Gold);
+                }
                 g.DrawLine(line, pad, footer, width - pad, footer);
-                TextRenderer.DrawText(g, rows[3], hint,
-                    new Rectangle(pad, footer, length, height - footer), soft, Format);
+                Write(g, rows[3], hint, new Rectangle(pad, footer, length, h), Muted);
             }
             return image;
         }
 
-        private static Bitmap Render(int screenWidth, int h, int selected, string[] rows)
+        private static string Label(string kind, bool continuing)
         {
-            int count = Math.Min(7, rows.Length);
-            int textSize = (int)Math.Round(h * .585);
-            int small = (int)Math.Round(h * .45);
-            int pad = (int)Math.Round(h * .46);
-            int key = (int)Math.Round(h * .69);
-            int header = h * 5 / 4;
-            int textLeft = pad + key + h / 3;
-            int limit = Math.Min(Math.Max(150, screenWidth - 18), Math.Max(180, Math.Min(screenWidth * 2 / 5, textSize * 32)));
-            string[] lines = new string[count];
-            for (int i = 0; i < count; i++)
-                lines[i] = (rows[i] ?? "").Replace('\r',' ').Replace('\n',' ').Replace('\t',' ');
-
-            using (var font = new Font("Microsoft YaHei UI", textSize, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var title = new Font("Microsoft YaHei UI", small, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var hint = new Font("Microsoft YaHei UI", small - 1, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var digits = new Font("Segoe UI Semibold", small, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var line = new StringFormat { LineAlignment = StringAlignment.Center,
-                    FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
-            using (var center = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center })
-            using (var right = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far })
+            switch (kind)
             {
-                int width = h * 7;
+                case "W": return continuing ? "正常输入" : "正常整句";
+                case "P": return "正常短词";
+                case "S": return "分段替写";
+                case "F": return "整句替写";
+                case "R": return "余段替写";
+                default: return "";
+            }
+        }
+
+        // Compare text elements, not UTF-16 units. An emoji, its variation
+        // selector or a combining mark must not be split by the gold overlay.
+        private static void WriteChoice(Graphics g, string text, string source, Font font,
+            Rectangle rect, Color ink, int measured)
+        {
+            if (source == null || text == source || measured > rect.Width)
+            {
+                Write(g, text, font, rect, source == null || text == source ? ink : Changed);
+                return;
+            }
+            int[] a = StringInfo.ParseCombiningCharacters(text);
+            int[] b = StringInfo.ParseCombiningCharacters(source);
+            int start = 0;
+            bool same = false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int end = i + 1 == a.Length ? text.Length : a[i+1];
+                int len = end - a[i];
+                bool equal = i < b.Length && len == (i + 1 == b.Length ? source.Length : b[i+1]) - b[i] &&
+                    string.CompareOrdinal(text, a[i], source, b[i], len) == 0;
+                if (i > 0 && equal != same)
+                {
+                    string run = text.Substring(start, a[i] - start);
+                    Write(g, run, font, rect, same ? ink : Changed);
+                    int used = Measure(g, run, font);
+                    rect.X += used;
+                    rect.Width -= used;
+                    start = a[i];
+                }
+                same = equal;
+            }
+            Write(g, text.Substring(start), font, rect, same ? ink : Changed);
+        }
+
+        private static bool IsRewrite(CandidateRow row)
+        {
+            return row.Kind == "S" || row.Kind == "F" || row.Kind == "R";
+        }
+
+        private static Bitmap Render(int screenWidth, int h, int selected, CandidateMenu menu)
+        {
+            CandidateRow[] rows = menu.Rows;
+            // R consumes the rest of a draft. On the last syllable there
+            // are only segment choices, all with an empty spelling tail.
+            bool continuing = Array.Exists(rows, r => r.Kind == "R" ||
+                (r.Kind == "S" && string.IsNullOrEmpty(r.Tail)));
+            int pad = h * 2 / 5, left = h * 7 / 5, header = h * 5 / 4;
+            int limit = Math.Min(Math.Max(150, screenWidth - 18), Math.Max(180, Math.Min(screenWidth * 2 / 5, h * 17)));
+            string original = null, prefix = null;
+            // The ranked rewrites form a single block regardless of how many
+            // times they alternate between a word and a complete sentence.
+            int split = Array.FindIndex(rows, IsRewrite);
+            var heading = string.IsNullOrEmpty(menu.Spelling) ? "马头输入法" : menu.Spelling;
+            using (var font = Face(h, .54, false))
+            using (var active = Face(h, .54, true))
+            using (var hint = Face(h, .38, false))
+            using (var digits = new Font("Georgia", Math.Max(12, (float)Math.Round(h * .46)), GraphicsUnit.Pixel))
+            using (var pen = new Pen(Rule))
+            {
+                int width = h * 10;
                 using (var sample = new Bitmap(1, 1))
                 using (var measure = Graphics.FromImage(sample))
                 {
-                    measure.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    foreach (var s in lines)
-                        width = Math.Max(width, textLeft + TextRenderer.MeasureText(measure, s, font,
-                            new Size(32767, h), Format).Width + pad + 3);
+                    width = Math.Max(width, Measure(measure, heading, active) + h * 3);
+                    for (int i = 0; i < rows.Length; i++)
+                    {
+                        CandidateRow row = rows[i];
+                        if (row.Kind == "W" && original == null) original = row.Text;
+                        if (row.Kind == "P" && prefix == null) prefix = row.Text;
+                        int extra = Measure(measure, Label(row.Kind, continuing), hint) + Measure(measure, row.Tail, hint);
+                        width = Math.Max(width, left + h + Measure(measure, row.Text, active) + extra);
+                    }
                 }
                 width = Math.Min(width, limit);
-                int height = PanelHeight(h, count);
+                int inset = h / 8, gap = split > 0 ? h / 3 : 0;
+                int height = header + 2 * inset + rows.Length * h + gap;
                 var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
                 using (var g = Graphics.FromImage(bitmap))
-                using (var body = Round(new RectangleF(.55f, .55f, width - 1.1f, height - 1.1f), Radius(h)))
-                using (var back = new SolidBrush(Color.FromArgb(23, 24, 31)))
-                using (var stroke = new Pen(Color.FromArgb(83, 80, 84)))
-                using (var soft = new SolidBrush(Color.FromArgb(183, 187, 203)))
-                using (var light = new SolidBrush(Color.FromArgb(244, 245, 250)))
-                using (var focus = new SolidBrush(Color.FromArgb(75, 50, 34)))
-                using (var amber = new SolidBrush(Color.FromArgb(255, 180, 101)))
-                using (var activeText = new SolidBrush(Color.FromArgb(255, 222, 183)))
-                using (var badge = new SolidBrush(Color.FromArgb(49, 51, 65)))
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    g.FillPath(back, body);
-                    g.DrawPath(stroke, body);
-                    int iconSize = h * 3 / 4;
-                    if (Horse.Value != null)
+                    Panel(g, width, height, h, heading, "中", !string.IsNullOrEmpty(menu.Spelling));
+                    int y = header + inset;
+                    for (int i = 0; i < rows.Length; i++, y += h)
                     {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.DrawImage(Horse.Value, new Rectangle(pad, (header - iconSize) / 2, iconSize, iconSize));
-                    }
-                    g.DrawString("马头输入法", title, light, new RectangleF(textLeft, 0, width - textLeft, header), line);
-                    if (width >= h * 7)
-                        g.DrawString("数字选词", hint, soft, new RectangleF(0, 0, width - pad, header), right);
-                    for (int i = 0; i < count; i++)
-                    {
+                        CandidateRow row = rows[i];
+                        if (i == split && gap > 0)
+                        {
+                            g.DrawLine(pen, pad, y + gap / 2, width - pad, y + gap / 2);
+                            y += gap;
+                        }
                         bool current = i == selected;
-                        int y = header + i * h;
-                        int inset = h / 5;
+                        int cx = h * 3 / 4, cy = y + h / 2, radius = h / 3;
                         if (current)
-                            using (var active = Round(new RectangleF(inset, y, width - 2 * inset, h), h * .23f))
-                                g.FillPath(focus, active);
-                        var box = new RectangleF(pad, y + (h - key) / 2, key, key);
-                        using (var num = Round(box, key * .25f)) g.FillPath(current ? amber : badge, num);
-                        g.DrawString((i + 1).ToString(), digits, current ? back : soft, box, center);
-                        // GDI's font linking also renders Segoe UI Emoji in a
-                        // CJK line, where GDI+ DrawString can show empty boxes.
-                        TextRenderer.DrawText(g, lines[i], font,
-                            new Rectangle(textLeft + 2, y, width - textLeft - pad, h),
-                            current ? activeText.Color : light.Color, Format);
+                        {
+                            Selection(g, new Rectangle(inset, y, width - 2 * inset, h), h);
+                            g.DrawPolygon(pen, new[] { new Point(cx, cy - radius), new Point(cx + radius, cy),
+                                new Point(cx, cy + radius), new Point(cx - radius, cy) });
+                        }
+                        Write(g, (i + 1).ToString(), digits, new Rectangle(cx - h / 2, y, h, h), Gold, TextFormatFlags.HorizontalCenter);
+                        string label = Label(row.Kind, continuing);
+                        int tagWidth = Measure(g, label, hint);
+                        int end = width - pad;
+                        bool segment = row.Kind == "S", rewrite = IsRewrite(row);
+                        if (tagWidth > 0)
+                        {
+                            Write(g, label, hint, new Rectangle(end - tagWidth, y, tagWidth, h),
+                                rewrite ? Gold : Muted, TextFormatFlags.Right);
+                            end -= tagWidth + h / 4;
+                        }
+                        // DrawText supports the system's CJK and emoji font linking.
+                        Font face = current ? active : font;
+                        int length = Measure(g, row.Text, face);
+                        string baseline = segment ? prefix : original;
+                        WriteChoice(g, row.Text, rewrite ? baseline ?? "" : null, face,
+                            new Rectangle(left, y, end - left, h), current ? Color.FromArgb(255,244,223) : Paper, length);
+                        int tail = left + length + h / 4;
+                        if (end - tail >= h)
+                            Write(g, row.Tail, hint, new Rectangle(tail, y, end - tail, h), Color.FromArgb(145,165,170));
                     }
                 }
                 return bitmap;

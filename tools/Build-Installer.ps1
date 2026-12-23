@@ -13,12 +13,12 @@ try {
     New-Item -ItemType Directory -Force -Path $setup, '.build\tests', "$package\assets" | Out-Null
     & .\tools\ExportRime.ps1 -Destination "$package\rime"
     Copy-Item -LiteralPath 'installer\安装马头输入法.cmd','installer\Install-Mafu.ps1','LICENSE','README.md','分段输入说明.txt' -Destination $package -Force
-    Copy-Item -LiteralPath 'assets\候选窗预览.png' -Destination "$package\assets" -Force
+    Copy-Item -LiteralPath 'assets\候选窗预览.png','assets\ShyHorse.png' -Destination "$package\assets" -Force
     foreach ($script in 'Common','Get-MafuVersion','Register-Mafu','Remove-Mafu') {
         Copy-Item -LiteralPath "installer\$script.ps1" -Destination $setup -Force
     }
     Build-MafuBinary @('/out:.build\IconGen.exe','/r:System.Xaml.dll',"/r:$fx\WPF\WindowsBase.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\PresentationFramework.dll",'tools\MakeIcon.cs')
-    & .\.build\IconGen.exe .\assets\Horse.xaml .\.build\package\installer\Mafu.ico
+    & .\.build\IconGen.exe .\assets\ShyHorse.png .\assets\ShyHorse-small.png .\.build\package\installer\Mafu.ico
     if ($LASTEXITCODE) { throw 'Icon build failed' }
     $binaryVersion = & .\.build\package\installer\Get-MafuVersion.ps1 -Binary
     $attribute = '[assembly: System.Reflection.AssemblyVersion("' + $binaryVersion + '")]'

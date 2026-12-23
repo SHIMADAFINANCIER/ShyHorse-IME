@@ -6,8 +6,12 @@ namespace Mafu.Setup
 {
     public static class Confirm
     {
-        static readonly Color Ink = Color.FromArgb(32, 30, 48);
-        static readonly Color Muted = Color.FromArgb(88, 87, 107);
+        static readonly bool HighContrast = SystemInformation.HighContrast;
+        static readonly Color Surface = HighContrast ? SystemColors.Window : Color.FromArgb(4, 20, 30);
+        static readonly Color Inset = HighContrast ? SystemColors.Window : Color.FromArgb(10, 36, 48);
+        static readonly Color Ink = HighContrast ? SystemColors.WindowText : Color.FromArgb(238, 232, 215);
+        static readonly Color Muted = HighContrast ? Ink : Color.FromArgb(187, 197, 194);
+        static readonly Color Gold = HighContrast ? Ink : Color.FromArgb(227, 194, 127);
 
         static Label Caption(Control parent, string text, Font font, Color color, int x, int y, int width)
         {
@@ -26,13 +30,16 @@ namespace Mafu.Setup
             var button = new Button {
                 Text = text, DialogResult = primary ? DialogResult.OK : DialogResult.Cancel,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, UseVisualStyleBackColor = false,
-                BackColor = primary ? Color.FromArgb(94, 70, 199) : Color.White,
-                ForeColor = primary ? Color.White : Ink
+                BackColor = primary ? (HighContrast ? SystemColors.Highlight : Color.FromArgb(8, 64, 79)) : Inset,
+                ForeColor = primary && HighContrast ? SystemColors.HighlightText : Ink
             };
-            button.FlatAppearance.BorderSize = primary ? 0 : 1;
-            button.FlatAppearance.BorderColor = Color.FromArgb(210, 209, 223);
-            button.FlatAppearance.MouseOverBackColor = primary
-                ? Color.FromArgb(79, 57, 180) : Color.FromArgb(246, 245, 252);
+            button.FlatAppearance.BorderColor = HighContrast ? Ink :
+                (primary ? Color.FromArgb(8, 200, 203) : Color.FromArgb(169, 134, 70));
+            if (!HighContrast)
+            {
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(11, 81, 93);
+                button.FlatAppearance.MouseDownBackColor = Color.FromArgb(7, 47, 61);
+            }
             return button;
         }
 
@@ -45,7 +52,7 @@ namespace Mafu.Setup
             using (var bold = new Font(normal, FontStyle.Bold))
             using (var title = new Font(normal.FontFamily, 14f, FontStyle.Bold))
             using (var dialog = new Form {
-                Text = "卸载马头输入法", Icon = icon, BackColor = Color.White, Font = normal,
+                Text = "卸载马头输入法", Icon = icon, BackColor = Surface, Font = normal,
                 FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen,
                 MinimizeBox = false, MaximizeBox = false, AutoScaleMode = AutoScaleMode.None
             })
@@ -66,12 +73,12 @@ namespace Mafu.Setup
                 };
                 body.Controls.Add(badge);
                 int left = badge.Right + px(14);
-                Label heading = Caption(body, "卸载马头输入法？", title, Ink, left, pad, width - left - pad);
+                Label heading = Caption(body, "卸载马头输入法？", title, Gold, left, pad, width - left - pad);
                 Label message = Caption(body, "将移除 Windows 输入法列表中的马头输入法入口和对应的输入方案。",
                     normal, Muted, left, heading.Bottom + px(5), width - left - pad);
 
                 var option = new Panel {
-                    BackColor = Color.FromArgb(245, 244, 252),
+                    BackColor = Inset,
                     Location = new Point(pad, Math.Max(message.Bottom, badge.Bottom) + px(20)),
                     Width = usable
                 };

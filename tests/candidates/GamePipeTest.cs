@@ -105,6 +105,7 @@ internal static class GamePipeTest
     static readonly object Sync = new object();
     static int received, progressShown, selected = -1;
     static string[] rows = new string[0];
+    static CandidateMenu page;
     static SegmentProgress progress;
     static void OnProgress(SegmentProgress sample)
     {
@@ -138,13 +139,14 @@ internal static class GamePipeTest
             }
         }
     }
-    static void OnMenu(int index, string[] data)
+    static void OnMenu(int index, CandidateMenu data)
     {
         lock (Sync)
         {
             received++;
             selected = index;
-            rows = data == null ? null : data.ToArray();
+            page = data;
+            rows = data == null ? new string[0] : data.Rows.Select(r => r.Text).ToArray();
             Monitor.PulseAll(Sync);
         }
     }
@@ -190,9 +192,12 @@ internal static class GamePipeTest
         }
         int unused;
         var menu = Native(out unused);
-        if (phrase == "xialumeishan")
-            Require(menu.Length >= 3 && menu.Length <= 7 && menu[0] == "下路没闪" && menu[1] == "下鹿没闪",
-                    "First two complete candidates missing: " + string.Join(", ", menu));
+        Require(menu.Length <= 6, "A 0.6 page must have at most six rows.");
+        if (phrase == "xialumeishan" && compare)
+        {
+            RequireMixed(menu);
+            RequireMetadata("xia lu mei shan", "WPFSFS", "mei shan");
+        }
         return menu;
     }
     static void Choose(string[] menu, int number)
@@ -215,13 +220,27 @@ internal static class GamePipeTest
     }
     static void RequireMixed(string[] menu)
     {
-        foreach (string word in new[] { "下路", "下鹿", "下" })
-            Require(Array.IndexOf(menu, word) >= 2, "Missing prefix " + word + ": " + string.Join(", ", menu));
+        Require(menu.SequenceEqual(new[] { "下路没闪", "下路", "下路没⚡", "下鹿", "下鹿没闪", "夏路" }),
+            "Unexpected 2+4 menu: " + string.Join(", ", menu));
+    }
+    static void RequireMetadata(string spelling, string kinds, string remaining)
+    {
+        lock (Sync)
+        {
+            Require(page.Spelling == spelling, "Unexpected spelling: " + page.Spelling);
+            string actual = string.Concat(page.Rows.Select(r => r.Kind));
+            Require(actual == kinds, "Unexpected row types: " + actual + " instead of " + kinds);
+            foreach (var row in page.Rows)
+            {
+                bool prefix = row.Kind == "P" || row.Kind == "S";
+                Require(row.Tail == (prefix ? remaining : ""), "Wrong remaining spelling for " + row.Text);
+            }
+        }
     }
     static void Pick(string[] menu, string word)
     {
         int i = Array.IndexOf(menu, word);
-        Require(i >= 0 && i < 7, "Candidate unavailable: " + word + " in " + string.Join(", ", menu));
+        Require(i >= 0 && i < 6, "Candidate unavailable: " + word + " in " + string.Join(", ", menu));
         Press('1' + i);
         Require(TakeCommit() == "", "Premature commit when selecting " + word);
     }
@@ -241,7 +260,7 @@ internal static class GamePipeTest
     static void CheckSegments()
     {
         const int Return = 0xff0d, Tab = 0xff09, Escape = 0xff1b, Backspace = 0xff08;
-        for (int i = 1; i <= 2; i++)
+        foreach (int i in new[] { 1, 3, 5 })
         {
             var menu = TypeFixture("xialumeishan", true);
             RequireMixed(menu);
@@ -260,6 +279,28 @@ internal static class GamePipeTest
             CheckMenu("Clear initial spelling");
         }
         lock (Sync) Require(progressShown == 0, "Progress appeared before a prefix was chosen.");
+        // Select by text: the ranker may interleave whole and partial rewrites.
+        foreach (var pair in new[] {
+            new { Prefix = "下路", Ending = "没闪" },
+            new { Prefix = "下鹿", Ending = "没⚡" },
+            new { Prefix = "夏路", Ending = "梅闪" }
+        })
+        {
+            var menu = TypeFixture("xialumeishan", true);
+            Pick(menu, pair.Prefix);
+            ExpectProgress("pick", 1, "meishan", pair.Prefix);
+            var rest = CheckMenu("After prefix " + pair.Prefix);
+            Require(rest.SequenceEqual(new[] { "没闪", "没", "没⚡", "梅", "梅闪", "莓" }),
+                    "Unexpected remaining menu: " + string.Join(", ", rest));
+            RequireMetadata(pair.Prefix + " mei shan", "WPRSRS", "shan");
+            Pick(rest, pair.Ending);
+            ExpectProgress("confirm", 2, pair.Prefix + "｜" + pair.Ending, pair.Prefix + pair.Ending);
+            Press(' ');
+            Require(TakeCommit() == pair.Prefix + pair.Ending, "Space did not commit the chosen text.");
+            ExpectProgress(null);
+            CheckMenu("Confirmed via Space");
+        }
+        Console.WriteLine("PASS 2+4 mixed display metadata, whole keys 1/3/5 and prefix keys 2/4/6");
         ConfirmPhrase();
         Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "下鹿没闪",
                 "Enter should release the entire selection and pass through.");
@@ -318,14 +359,35 @@ internal static class GamePipeTest
         var afterCancel = TakeCommit();
         Require(afterCancel == "" || afterCancel == " ", "Stale segment after Escape.");
 
-        for (int index = 1; index <= 7; index++)
+        for (int index = 1; index <= 6; index++)
         {
             var menu = TypeFixture("a", true);
             Require(menu.Length >= index, "Missing pinyin candidate " + index);
+            lock (Sync) Require(page.Rows.All(r => r.Kind == "N"), "Unnecessary groups on a plain page.");
             Choose(menu, index);
             CheckMenu("Ordinary numeric selection");
         }
-        Console.WriteLine("PASS Backspace, Escape during selection, confirmation and retrieval, normal keys 1-7");
+        Console.WriteLine("PASS Backspace, Escape during selection, confirmation and retrieval, normal keys 1-6");
+    }
+    static void CheckPackets()
+    {
+        int index;
+        const string sample = "V\t0\txia lu\tW\t下路\t";
+        var rich = CandidateMenu.Parse(sample, out index);
+        Require(rich != null && index == 0 && rich.Spelling == "xia lu" &&
+                rich.Rows[0].Kind == "W" && rich.Rows[0].Tail == "", "Empty final tail was dropped.");
+        var old = CandidateMenu.Parse("M\t6\t一\t二\t三\t四\t五\t六\t七", out index);
+        Require(old != null && index == 6 && old.Rows.Length == 7 &&
+                old.Rows.All(r => r.Kind == "N" && r.Tail == ""), "Incompatible legacy menu.");
+        foreach (string invalid in new[] {
+            "V\t0\txia", "V\t1\txia\tW\t下\t", "V\t0\txia\tW\t下", "V\t0\txia\tZ\t下\t",
+            "V\t0\txia\tN\t\t", "V\t0\txia\tS\t下\tlu\u2028", "V\t0\txia\r\tW\t下\t",
+            sample + new string('a', 513), "V\t0\t" + new string('a', 513) + "\tN\t下\t",
+            "V\t0\txia\tN\t" + new string('a', 1537) + "\t",
+            sample + string.Concat(Enumerable.Repeat("\tN\t下\t", 6)), sample + "\t"
+        })
+            Require(CandidateMenu.Parse(invalid, out index) == null, "Accepted malformed menu.");
+        Console.WriteLine("PASS bounded rich packets, empty tail, legacy fallback and invalid data");
     }
     static void Run(string channel, bool enabled)
     {
@@ -340,7 +402,7 @@ internal static class GamePipeTest
                 RimeProcessKey(session, 0xff0d, 0);
                 var menu = TypeFixture("xialumeishan", false);
                 RequireMixed(menu);
-                Choose(menu, 2);
+                Choose(menu, 3);
                 CheckLiteral("A1", false, false);
                 NoEvents();
                 Console.WriteLine("PASS disabled channel: no events, native selection still works");
@@ -352,8 +414,9 @@ internal static class GamePipeTest
                 RimeProcessKey(session, 0xff0d, 0);
                 var menu = TypeFixture("xialumeishan", false);
                 if (app == "notepad.exe") RequireMixed(menu);
-                else Require(menu[2] == "下路没⚡", "Ordinary candidate order changed for " + app);
-                Choose(menu, 2);
+                else Require(menu.Length >= 3 && menu[0] == "下路没闪" && menu[2] == "下路没⚡",
+                             "Unexpected ordinary candidate order for " + app);
+                Choose(menu, app == "notepad.exe" ? 1 : 3);
             }
             NoEvents();
             Console.WriteLine("PASS no events from desktop apps, unknown apps or the client lobby");
@@ -386,8 +449,8 @@ internal static class GamePipeTest
             TypeFixture("xia", true);
         }
         finally { pipe.Dispose(); }
-        Choose(TypeFixture("lumeishan", false), 2);
-        Choose(TypeFixture("xialumeishan", false), 2);
+        Choose(TypeFixture("lumeishan", false), 3);
+        Choose(TypeFixture("xialumeishan", false), 5);
         Console.WriteLine("PASS native selection after reader exit and with no listener");
     }
     public static int Main(string[] args)
@@ -399,6 +462,7 @@ internal static class GamePipeTest
                                  null, 60000, Timeout.Infinite);
         try
         {
+            CheckPackets();
             var traits = new Traits {
                 Size = Marshal.SizeOf(typeof(Traits)) - sizeof(int), Shared = Utf8(args[0]), User = Utf8(args[1]),
                 Name = Utf8("Mafu menu test"), Code = Utf8("mafu-test"), Version = Utf8("1.0"),

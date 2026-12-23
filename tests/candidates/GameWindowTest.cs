@@ -22,6 +22,48 @@ internal static class GameWindowTest
     }
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetStyle(IntPtr window,int index);
     static void Require(bool yes, string why) { if (!yes) throw new Exception(why); }
+    static CandidateMenu Plain(string spelling, params string[] choices)
+    {
+        var rows = Array.ConvertAll(choices, s => new CandidateRow("N", s, ""));
+        return new CandidateMenu(spelling, rows);
+    }
+
+    static void PreviewMenus()
+    {
+        var sample = PanelContext.Sample;
+        var plain = Plain("shi", "是", "时", "事", "市", "试", "十");
+        var legacy = Plain("", "一", "二", "三", "四", "五", "六", "七");
+        var longMenu = new CandidateMenu(new string('a', 512), new[] {
+            new CandidateRow("W", new string('闪', 1536), ""),
+            new CandidateRow("P", "下路", new string('a', 512)),
+            new CandidateRow("S", "下🦌", "mei shan"),
+            new CandidateRow("R", "下路没⚡", "")
+        });
+        Require(sample.Rows.Length == 6 && sample.Spelling.Length > 0 &&
+                string.Concat(Array.ConvertAll(sample.Rows, r => r.Kind)) == "WPFSFS",
+                "sample should contain two originals and four interleaved rewrites");
+        for (int i = 0; i < sample.Rows.Length; i++)
+            Require(sample.Rows[i].Tail == (i % 2 == 1 ? "mei shan" : ""), "unexpected spelling tail");
+        foreach (var size in new[] { new Size(200,360), new Size(1280,720), new Size(1920,1080), new Size(3840,2160) })
+        using (var panel = GameCandidateWindow.Preview(size.Width, size.Height, 0, sample))
+        using (var normal = GameCandidateWindow.Preview(size.Width, size.Height, 4, plain))
+        using (var old = GameCandidateWindow.Preview(size.Width, size.Height, 6, legacy))
+        using (var wide = GameCandidateWindow.Preview(size.Width, size.Height, 2, longMenu))
+        {
+            // The seven- and six-row plain pages differ by one row; the
+            // mixed six-row menu adds just a single one-third-row divider.
+            int rowHeight = old.Height - normal.Height;
+            Require(rowHeight > 0 && panel.Height - normal.Height == rowHeight / 3,
+                    "expected only one divider for mixed rewrites and none for native input");
+            int splitY = rowHeight * 5 / 4 + rowHeight / 8 + 2 * rowHeight + rowHeight / 6;
+            Color split = panel.GetPixel(panel.Width / 2, splitY);
+            Require(split.R > split.G && split.G > split.B, "missing gold line after two ordinary choices");
+            Require(panel.GetPixel(0,0).A == 0 && panel.GetPixel(panel.Width/2, 4).A == 255, "corner cutout");
+            Require(wide.Width <= Math.Max(180, size.Width * 2 / 5) && wide.Height < panel.Height,
+                    "long menu overshot the display limit");
+        }
+        Console.WriteLine("PASS 2+4 mixed, ungrouped, previous-version and long candidate previews");
+    }
     static string[] Readout(string packet)
     {
         var progress = SegmentProgress.Parse(packet);
@@ -46,6 +88,7 @@ internal static class GameWindowTest
             Application.SetCompatibleTextRenderingDefault(false);
             Require(PanelContext.IsMatch("League of Legends"), "game process");
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
+            PreviewMenus();
             var stages = new[] {
                 Readout("P\tpick\t1\t2\twangwei\t我是"),
                 Readout("P\tpick\t2\t3\twei\t我是 ｜ 王"),
@@ -82,7 +125,7 @@ internal static class GameWindowTest
                 RefreshWindow();
                 var first = GetForegroundWindow();
                 Console.WriteLine("Displaying IME sample.");
-                panel.Present(area,2,new []{"我是王伟","我是王维","我是","我市","我","沃","窝"});
+                panel.Present(area,2,PanelContext.Sample);
                 RefreshWindow();
                 Require(panel.Displayed && IsWindowVisible(panel.Handle), "not visible");
                 var bounds = Bounds(handle);
@@ -97,10 +140,24 @@ internal static class GameWindowTest
                 Require(panel.PaintCount > 0 && panel.PaintCount < 80, "unexpected redraw count: " + panel.PaintCount);
                 Console.WriteLine("Paint count: " + panel.PaintCount);
                 Console.WriteLine("PASS topmost, no mouse hit and no focus change");
+                int painted = panel.PaintCount;
+                var sample = PanelContext.Sample;
+                var copy = Array.ConvertAll(sample.Rows, r => new CandidateRow(r.Kind, r.Text, r.Tail));
+                panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
+                RefreshWindow();
+                Require(panel.PaintCount == painted, "identical menu was repainted");
+                copy[3] = new CandidateRow("S", copy[3].Text, "mei");
+                panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
+                RefreshWindow();
+                Require(panel.PaintCount > painted, "remaining spelling update was ignored");
+                painted = panel.PaintCount;
+                panel.Present(area,2,new CandidateMenu("xia lu mei", copy));
+                RefreshWindow();
+                Require(panel.PaintCount > painted, "header spelling update was ignored");
                 using (var progress = new GameCandidateWindow())
                 {
                     Require(!progress.Displayed, "ordinary candidates should be shown alone");
-                    panel.Present(area,0,new[]{"王伟", "王维", "王", "往"});
+                    panel.Present(area,0,Plain("wang wei", "王伟", "王维", "王", "往"));
                     progress.PresentProgress(area, stages[0]);
                     RefreshWindow();
                     var box = Bounds(progress.Handle);
@@ -125,10 +182,10 @@ internal static class GameWindowTest
                     Require(!progress.EverActivated && first == GetForegroundWindow(), "progress panel stole focus");
                     Console.WriteLine("PASS independent progress display, caching, refresh, hide and focus retention");
                 }
-                panel.Present(area,0,new[]{"一起打龙", "1起打龙", "一起打🐉"});
+                panel.Present(area,0,Plain("yi qi da long", "一起打龙", "1起打龙", "一起打🐉"));
                 RefreshWindow();
                 Require(Bounds(handle).Height < bounds.Height && Bounds(handle).Location == bounds.Location, "incorrect paging");
-                panel.Present(area,-1,new string[0]);
+                panel.Present(area,-1,null);
                 RefreshWindow();
                 Require(!panel.Displayed && !IsWindowVisible(panel.Handle) && first == GetForegroundWindow() && !panel.EverActivated,"hide");
                 Console.WriteLine("PASS resize, hide and focus retention");

@@ -1,6 +1,6 @@
 param(
     [string[]]$Pinyin = @('xialumeishan'),
-    [ValidateRange(1,9)][int]$Index = 2
+    [ValidateRange(1,6)][int]$Index = 3
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)

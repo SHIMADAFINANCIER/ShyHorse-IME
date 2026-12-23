@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -77,7 +78,7 @@ internal static class RimeTest
     {
         if (!ok) throw new InvalidOperationException(message);
     }
-    private static string[] MenuTexts(IntPtr id, bool verbose = true)
+    private static string[] MenuTexts(IntPtr id, bool verbose = true, int normalSlots = 0)
     {
         var ctx = new Context { Size = Marshal.SizeOf(typeof(Context)) - sizeof(int) };
         Require(RimeGetContext(id, ref ctx) != 0, "Missing engine context.");
@@ -85,13 +86,17 @@ internal static class RimeTest
         {
             if (verbose) Console.WriteLine("Preedit: " + Read(ctx.Composition.Preedit));
             var menu = ctx.Menu;
+            Require(menu.Count == 0 || (menu.PageSize == 6 && menu.Count <= 6),
+                    "Unexpected candidate count or page size: " + menu.Count + "/" + menu.PageSize);
             var items = new string[menu.Count];
             for (int i = 0; i < items.Length; i++)
             {
                 var p = IntPtr.Add(menu.Candidates, i * Marshal.SizeOf(typeof(Candidate)));
                 var candidate = (Candidate)Marshal.PtrToStructure(p, typeof(Candidate));
                 items[i] = Read(candidate.Text);
-                if (verbose) Console.WriteLine("{0}  {1}  {2}", i + 1, items[i], Read(candidate.Note));
+                string note = Read(candidate.Note);
+                if (i < normalSlots) Require(!note.Contains("替写"), "Rewrite in a normal slot: " + items[i]);
+                if (verbose) Console.WriteLine("{0}  {1}  {2}", i + 1, items[i], note);
             }
             return items;
         }
@@ -187,7 +192,7 @@ internal static class RimeTest
     {
         var items = MenuTexts(id, false);
         int slot = Array.IndexOf(items, text);
-        Require(slot >= 0 && slot < 7, "Missing '" + text + "' in: " + string.Join(", ", items));
+        Require(slot >= 0 && slot < 6, "Missing '" + text + "' in: " + string.Join(", ", items));
         SegmentKey(id, '1' + slot);  // Even the final choice waits for Enter or Tab.
     }
     private static void PrepareSegments(IntPtr id)
@@ -207,12 +212,93 @@ internal static class RimeTest
         Require(TakeCommit(id) == (handled ? " " : "") && MenuTexts(id, false).Length == 0,
                 "Unexpected pending segment or swallowed Space.");
     }
+    private static void CheckLayout(IntPtr id, string client)
+    {
+        RimeSetProperty(id, "client_app", client);
+        var expected = new[] { "下路没闪", "下路", "下路没⚡", "下鹿", "下鹿没闪", "夏路" };
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Spell(id, "xialumeishan");
+            var items = MenuTexts(id, i == 0, 2);
+            Require(items.SequenceEqual(expected),
+                    client + ": wrong 2+4 layout: " + string.Join(", ", items));
+            if (i == 0 || i == 2 || i == 4)
+            {
+                SegmentKey(id, '1' + i, expected[i]);
+                Require(MenuTexts(id, false).Length == 0, "Whole selection left a draft.");
+                continue;
+            }
+            // The same spelling boundary must work at each mixed prefix position.
+            SegmentKey(id, '1' + i);
+            var tail = MenuTexts(id, false, 2);
+            Require(tail.SequenceEqual(new[] { "没闪", "没", "没⚡", "梅", "梅闪", "莓" }),
+                    "Wrong remainder after " + expected[i] + ": " + string.Join(", ", tail));
+            SegmentKey(id, '7');
+            Require(MenuTexts(id, false).SequenceEqual(tail), "Unused key 7 changed the pending menu.");
+            SegmentKey(id, '1');
+            if (i == 5)
+            {
+                SegmentKey(id, Tab, expected[i]);
+                SegmentKey(id, Return);
+                SegmentKey(id, ' ', "没闪");
+            }
+            else SegmentKey(id, ' ', expected[i] + "没闪");
+            CheckIdleSpace(id);
+        }
+        // Keep both normal slots on the last single syllable as well.
+        Spell(id, "shan");
+        string nativeShan = MenuTexts(id, false, 2).First(text => text != "闪");
+        SegmentKey(id, Escape);
+        Spell(id, "xialumeishan");
+        SegmentKey(id, '2');
+        SegmentKey(id, '2');
+        var last = MenuTexts(id, false, 2);
+        Require(last.Length >= 4 && last[0] == "闪" && last[1] == nativeShan &&
+                last[2] == "门人" && last[3] == "⚡", "Bad final syllable layout: " + string.Join(", ", last));
+        SegmentKey(id, '4');
+        SegmentKey(id, ' ', "下路没⚡");
+
+        Spell(id, "nizhencai");
+        var second = MenuTexts(id, false, 2);
+        Require(second.SequenceEqual(new[] { "你真菜", "你", "你真采", "尼", "泥", "亻尔" }),
+                "Bad nizhencai layout: " + string.Join(", ", second));
+        SegmentKey(id, '6');
+        SegmentKey(id, '1');
+        SegmentKey(id, Return, "亻尔真菜");
+        CheckIdleSpace(id);
+        // Four strong entries of either kind can take the entire rewrite block.
+        Spell(id, "xialuchayan");
+        var partials = MenuTexts(id, false, 2);
+        Require(partials.SequenceEqual(new[] { "下路插眼", "下路", "下鹿", "夏路", "BOT", "⬇️路" }),
+                "Expected four prefix choices: " + string.Join(", ", partials));
+        SegmentKey(id, '5');
+        Pick(id, "插眼");
+        SegmentKey(id, ' ', "BOT插眼");
+        Spell(id, "xialu");
+        var wholes = MenuTexts(id, false, 2);
+        Require(wholes.SequenceEqual(new[] { "下路", "下", "下鹿", "夏路", "⬇️路", "下🦌" }),
+                "Expected four complete choices: " + string.Join(", ", wholes));
+        SegmentKey(id, '6', "下🦌");
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS {0}: two originals and variable rewrite mixes (2+2, 1+3, 0+4, 4+0)", client);
+    }
+    private static void CheckDailyInput(IntPtr id)
+    {
+        Spell(id, "shi");
+        var first = MenuTexts(id, false, 6);
+        Require(first.Length == 6 && new HashSet<string>(first).Count == 6,
+                "Expected six distinct everyday candidates.");
+        SegmentKey(id, 0xff56); // Page Down
+        var second = MenuTexts(id, false, 6);
+        Require(second.Length == 6 && second[0] != first[0], "Page Down did not advance.");
+        SegmentKey(id, '6', second[5]);
+        Console.WriteLine("PASS daily input, paging and sixth choice on page two");
+    }
     private static void CheckSegments(IntPtr id)
     {
-        RimeSetProperty(id, "client_app", "notepad.exe");
-        // A whole result still commits in a single keystroke.
-        Check(id, "xialumeishan", 1, true);
-        Check(id, "xialumeishan", 2, true);
+        CheckLayout(id, "League of Legends.exe");
+        CheckLayout(id, "notepad.exe");
+        CheckDailyInput(id);
 
         Spell(id, "xialumeishan");
         Pick(id, "下鹿");
@@ -276,11 +362,13 @@ internal static class RimeTest
         CheckIdleSpace(id);
 
         PrepareSegments(id);
-        Check(id, "xialumeishan", 2, true);
+        Check(id, "xialumeishan", 3, true);
         CheckIdleSpace(id);
         PrepareSegments(id);
         RimeSetProperty(id, "client_app", "other.exe");
         CheckIdleSpace(id);
+        CheckDailyInput(id);
+        Check(id, "xialumeishan", 3, true);
         RimeSetProperty(id, "client_app", "notepad.exe");
         CheckIdleSpace(id);
         RimeSetProperty(id, "client_app", "");
@@ -298,9 +386,9 @@ internal static class RimeTest
         // A disabled Lua filter can leave a functional, but ordinary, Pinyin menu.
         // Assert both the original and its known variant in the default smoke test.
         if (mafu && pinyin == "xialumeishan")
-            Require(items.Length >= 2 && items[0] == "下路没闪" && items[1] == "下鹿没闪",
-                    "Mafu original and variant missing from first two positions.");
-        Require(index >= 1 && index <= 9 && index <= items.Length, "Candidate index not available.");
+            Require(items.Length == 6 && items[0] == "下路没闪" && items[2] == "下路没⚡",
+                    "Mafu original and whole rewrite missing from positions 1 and 3.");
+        Require(index >= 1 && index <= items.Length, "Candidate index not available.");
         Require(RimeProcessKey(id, '0' + index, 0) != 0, "Selection key not consumed.");
         string text = TakeCommit(id);
         Console.WriteLine("Commit[{0}]: {1}", index, text);

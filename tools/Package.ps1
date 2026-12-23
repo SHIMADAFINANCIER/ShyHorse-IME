@@ -10,14 +10,14 @@ try {
 
     # Use explicit paths so local data, downloaded installers and test output cannot enter the ZIP.
     $runtime = @(
-        'LICENSE','README.md','分段输入说明.txt','assets/候选窗预览.png','安装马头输入法.cmd','Install-Mafu.ps1','Uninstall.exe',
+        'LICENSE','README.md','分段输入说明.txt','assets/候选窗预览.png','assets/ShyHorse.png','安装马头输入法.cmd','Install-Mafu.ps1','Uninstall.exe',
         'installer/Common.ps1','installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'installer/Mafu.ico','installer/MafuControl.exe','installer/MafuControl32.exe','installer/MatouCandidates.exe',
         'rime/mafu.schema.yaml','rime/mafu_phrase.txt','rime/lua/mafu_filter.lua','rime/lua/mafu_engine.lua','rime/lua/mafu_data.lua'
     )
     $source = @(
         'LICENSE','README.md','分段输入说明.txt','.gitattributes','.gitignore',
-        'assets/App.manifest','assets/Horse.xaml','assets/候选窗预览.png',
+        'assets/App.manifest','assets/Horse.xaml','assets/候选窗预览.png','assets/ShyHorse.png','assets/ShyHorse-small.png',
         'installer/安装马头输入法.cmd','installer/Install-Mafu.ps1','installer/Common.ps1',
         'installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'lexicon/variants/中文替写词表.json','lexicon/variants/补充替写词表.tsv','lexicon/variants/保护词.txt',

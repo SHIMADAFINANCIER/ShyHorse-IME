@@ -9,6 +9,70 @@ using System.Threading;
 
 namespace Matou
 {
+    internal sealed class CandidateRow
+    {
+        internal readonly string Kind, Text, Tail;
+
+        internal CandidateRow(string kind, string text, string tail)
+        {
+            Kind = kind;
+            Text = text;
+            Tail = tail;
+        }
+    }
+
+    internal sealed class CandidateMenu
+    {
+        // V, selected, spelling, then up to six (kind, text, remaining spelling)
+        // triples. Empty tails are meaningful, including the last field.
+        const int MaxRows = 6, MaxSpelling = 512, MaxText = 1536;
+        internal const int MaxBytes = 3 * (MaxSpelling + MaxRows * (MaxText + MaxSpelling)) + 64;
+        static readonly Regex UnsafeText = new Regex(@"[\p{Cc}\u2028\u2029]");
+        internal readonly string Spelling;
+        internal readonly CandidateRow[] Rows;
+
+        internal CandidateMenu(string spelling, CandidateRow[] rows)
+        {
+            Spelling = spelling;
+            Rows = rows;
+        }
+
+        static bool Valid(string value, int limit)
+        {
+            return value.Length <= limit && !UnsafeText.IsMatch(value);
+        }
+
+        internal static CandidateMenu Parse(string line, out int selected)
+        {
+            selected = -1;
+            if (line.Length < 5 || line[1] != '\t' || line[3] != '\t') return null;
+            bool legacy = line[0] == 'M';
+            if (!legacy && line[0] != 'V') return null;
+            var fields = line.Split(new[] { '\t' }, 4 + MaxRows * 3);
+            // During a live update the old Lua session may still send a seven-row text-only page.
+            int count = legacy ? fields.Length - 2 : (fields.Length - 3) / 3;
+            if (count < 1 || count > (legacy ? 7 : MaxRows)) return null;
+            if (!legacy && fields.Length != 3 + count * 3) return null;
+            int index = line[2] - '0';
+            if (index < 0 || index >= count) return null;
+            string spelling = legacy ? "" : fields[2];
+            if (!Valid(spelling, MaxSpelling)) return null;
+            var rows = new CandidateRow[count];
+            for (int i = 0; i < count; ++i)
+            {
+                int start = 3 + i * 3;
+                string kind = legacy ? "N" : fields[start];
+                string text = legacy ? fields[2 + i] : fields[start + 1];
+                string tail = legacy ? "" : fields[start + 2];
+                if (kind.Length != 1 || "NWPSFR".IndexOf(kind[0]) < 0 ||
+                    text.Length == 0 || !Valid(text, MaxText) || !Valid(tail, MaxSpelling)) return null;
+                rows[i] = new CandidateRow(kind, text, tail);
+            }
+            selected = index;
+            return new CandidateMenu(spelling, rows);
+        }
+    }
+
     // Only the two strings currently needed for display cross the local pipe.
     // The queue and every decision about committing text stay inside Rime.
     internal sealed class SegmentProgress
@@ -46,7 +110,7 @@ namespace Matou
         const int Slots = 3;
         readonly object gate = new object();
         readonly string name;
-        readonly Action<int,string[]> onMenu;
+        readonly Action<int,CandidateMenu> onMenu;
         readonly Action<SegmentProgress> onProgress;
         readonly NamedPipeServerStream[] streams = new NamedPipeServerStream[Slots];
         readonly PipeSecurity policy;
@@ -54,7 +118,7 @@ namespace Matou
         volatile bool stopped;
         long serial, menuOwner, progressOwner;
 
-        internal CandidatePipe(string channel, Action<int,string[]> onMenu, Action<SegmentProgress> onProgress = null)
+        internal CandidatePipe(string channel, Action<int,CandidateMenu> onMenu, Action<SegmentProgress> onProgress = null)
         {
             if (channel == null || !Regex.IsMatch(channel, @"\A[0-9a-f]{32}\z"))
                 throw new ArgumentException("候选窗的本地通道配置无效。");
@@ -140,7 +204,7 @@ namespace Matou
         {
             if (menuOwner != owner) return;
             menuOwner = 0;
-            onMenu(-1, new string[0]);
+            onMenu(-1, null);
         }
 
         void ClearProgress(long owner)
@@ -152,8 +216,8 @@ namespace Matou
 
         void ReadPackets(Stream stream, long owner)
         {
-            // Seven strings of 1536 UTF-16 units, up to three UTF-8 bytes per unit.
-            var data = new byte[7 * 1536 * 3 + 32];
+            // A UTF-16 unit requires at most three bytes in valid UTF-8.
+            var data = new byte[CandidateMenu.MaxBytes];
             int used = 0;
             while (!stopped && used < data.Length)
             {
@@ -188,17 +252,14 @@ namespace Matou
                         }
                         continue;
                     }
-                    if (line.Length < 5 || line[0]!='M' || line[1]!='\t' || line[3]!='\t') return;
-                    int selected = line[2] - '0';
-                    var items = line.Substring(4).Split('\t');
-                    if (items.Length > 7 || selected < 0 || selected >= items.Length) return;
-                    foreach (string item in items)
-                        if (item.Length > 1536 || item.Length == 0 || Regex.IsMatch(item, @"[\p{Cc}\u2028\u2029]")) return;
+                    int selected;
+                    var page = CandidateMenu.Parse(line, out selected);
+                    if (page == null) return;
                     lock (gate)
                     {
                         if (stopped) return;
                         menuOwner = owner;
-                        onMenu(selected, items);
+                        onMenu(selected, page);
                     }
                 }
                 used = end - start;

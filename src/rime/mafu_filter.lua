@@ -54,35 +54,36 @@ local function literal_key(key, env)
 end
 
 local function filter(input, env)
-  local first, added = true, {}
   local context = env.engine.context
   local raw = context.input
-  if supported(client(context)) and raw:match("^[a-z']+$") and not context:get_option('ascii_mode') then
-    mixed_menu(input, context, raw, env)
+  local pinyin = raw:match("^[a-z']+$") and not context:get_option('ascii_mode')
+  if pinyin and supported(client(context)) then
+    mixed_menu(input, context, raw)
     return
   end
+  -- Other apps use Rime's native selection, without a pending segment queue.
+  -- Give the same four slots to complete rewrites, if available.
+  local first, added, count = nil, {}, 0
   for cand in input:iter() do
-    local text = cand.text
-    -- Identical words from the game phrase table and the built-in dictionary
-    -- should not use two slots. Partial matches still have to remain selectable.
-    if not added[text] or cand._end ~= #raw then
-      if cand._end == #raw then added[text] = true end
+    if not first then first = cand end
+    if not added[cand.text] or cand._end ~= #raw then
+      if cand._end == #raw then added[cand.text] = true end
       yield(cand)
-    end
-    if first and text ~= '' and cand._end == #raw and
-       cand.type ~= 'punct' and cand.type ~= 'reverse_lookup' and
-       #raw >= 2 and raw:match("^[a-z']+$") then
-      local ok, variants = pcall(generate, text)
-      if ok then
-        for _, item in ipairs(variants) do
-          local variant = Candidate('mafu', cand.start, cand._end, item.text, '  ' .. item.label)
-          variant.preedit = cand.preedit
-          added[item.text] = true
-          yield(variant)
+      count = count + 1
+      if count == 2 and pinyin and first.start == 0 and first._end == #raw and
+         first.type ~= 'punct' and first.type ~= 'reverse_lookup' and han_length(first.text) then
+        for _, row in ipairs(ranked_rewrites(first.text, nil, false)) do
+          if count >= 6 then break end
+          if not added[row.text] then
+            local rewrite = Candidate('mafu_rewrite', 0, #raw, row.text, '  整句替写')
+            rewrite.preedit = first.preedit
+            added[row.text] = true
+            count = count + 1
+            yield(rewrite)
+          end
         end
       end
     end
-    first = false
   end
 end
 
@@ -130,6 +131,13 @@ local function report(env, phase, index, total, text, detail)
   if packet(env, line) then env.progress = phase end
 end
 
+local kinds = {mafu_whole='W', mafu_last='S', mafu_rewrite='F', mafu_rest='R'}
+local function field(s, limit)
+  s = s:gsub('%c', ' ')
+  if #s <= limit then return s end
+  return s:sub(1, utf8.offset(s, 0, limit - 2) - 1) .. '…'
+end
+
 local function update(env, ctx)
   if env.rebuilding then return end
   local f = env.flow
@@ -147,15 +155,35 @@ local function update(env, ctx)
   local size = env.page_size
   local offset = seg.selected_index % size
   local base = seg.selected_index - offset
-  local cells = {'M', tostring(offset)}
+  local first = seg:get_candidate_at(0)
+  if not first then hide_menu(env); return end
+  local spelling = first.preedit or ''
+  if spelling == '' then spelling = ctx.input end
+  local header = spelling
+  local history = ctx:get_property('mafu_head') or ''
+  if history ~= '' and spelling:sub(1, #history) == history then
+    header = history .. ' ' .. spelling:sub(#history+1)
+  end
+  local cells = {'V', tostring(offset), field(header, 512)}
   for i = base, base + size - 1 do
     local candidate = seg:get_candidate_at(i)
     if not candidate then break end
-    local text = candidate.text:gsub('%c', ' ')
-    if #text > 1536 then text = text:sub(1, utf8.offset(text, 0, 1533)-1) .. '…' end
-    cells[#cells+1] = text
+    local kind, tail = kinds[candidate.type] or 'N', ''
+    if candidate.type:match('^mafu_prefix_') then kind = 'P' end
+    if candidate.type:match('^mafu_split_') then kind = 'S' end
+    if candidate._end < #ctx.input then
+      local head = candidate.preedit or ''
+      tail = ctx.input:sub(candidate._end + 1):gsub("^'+", '')
+      if head ~= '' and spelling:sub(1, #head) == head then
+        local spaced_tail = spelling:sub(#head + 1):gsub("^[%s']+", '')
+        if spaced_tail:gsub("[%s']", '') == tail:gsub("'", '') then tail = spaced_tail end
+      end
+    end
+    cells[#cells+1] = kind
+    cells[#cells+1] = field(candidate.text, 1536)
+    cells[#cells+1] = field(tail, 512)
   end
-  if #cells <= 2 then hide_menu(env); return end
+  if #cells <= 3 then hide_menu(env); return end
   env.menu_visible = packet(env, table.concat(cells, '\t'))
 end
 
@@ -178,7 +206,7 @@ end
 
 local function init(env)
   env.panel = #channel == 32 and channel:match('^[0-9a-f]+$') ~= nil
-  env.page_size = math.min(7, math.max(1, env.engine.schema.config:get_int('menu/page_size') or 7))
+  env.page_size = math.min(6, math.max(1, env.engine.schema.config:get_int('menu/page_size') or 6))
   env.report = function(...) if not pcall(report, env, ...) then disconnect(env) end end
   env.menu_subscription = env.engine.context.update_notifier:connect(function(ctx)
     if not pcall(update, env, ctx) then disconnect(env) end

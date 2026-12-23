@@ -19,6 +19,14 @@ namespace Matou
     // The tray utility only checks foreground identity and bounds.
     internal static class GameCandidates
     {
+        internal static readonly string Release = ReleaseNumber();
+
+        static string ReleaseNumber()
+        {
+            var version = typeof(GameCandidates).Assembly.GetName().Version;
+            return version.ToString(version.Build > 0 ? 3 : 2);
+        }
+
         static string Id(string part)
         {
             using (var identity = WindowsIdentity.GetCurrent())
@@ -98,6 +106,100 @@ namespace Matou
         }
     }
 
+    // Keep the normal WinForms menu, focus and keyboard behaviour. Draw only
+    // the palette and glyphs, and leave Windows high-contrast mode untouched.
+    internal sealed class TrayRenderer : ToolStripRenderer
+    {
+        static readonly Color Ink = Color.FromArgb(4, 20, 30), Gold = Color.FromArgb(220, 190, 128);
+        static readonly Color Edge = Color.FromArgb(156, 127, 74), Rule = Color.FromArgb(58, 70, 68);
+        readonly Icon horse;
+
+        TrayRenderer(Icon icon) { horse = icon; }
+
+        internal static void Apply(ContextMenuStrip menu, Icon icon)
+        {
+            if (SystemInformation.HighContrast) return;
+            menu.Renderer = new TrayRenderer(icon);
+            menu.ShowImageMargin = false;
+            menu.BackColor = Ink;
+            menu.ForeColor = Color.FromArgb(238, 232, 215);
+            menu.Items.Insert(0, new ToolStripMenuItem("马头输入法") { ForeColor = Gold, Enabled = false });
+            menu.Items.Insert(1, new ToolStripSeparator());
+            int em = menu.Font.Height;
+            foreach (ToolStripItem item in menu.Items)
+            {
+                if (item is ToolStripSeparator) continue;
+                item.AutoSize = false;
+                item.Size = new Size(14 * em - 2, 2 * em + 4);
+            }
+            // Avoid the default extra column for keyboard shortcuts.
+            menu.AutoSize = false;
+            menu.MinimumSize = new Size(14 * em, 0);
+            menu.Size = new Size(14 * em, menu.GetPreferredSize(Size.Empty).Height);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var pen = new Pen(Edge))
+                e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2, inset = e.Item.Font.Height / 2;
+            using (var pen = new Pen(Rule))
+                e.Graphics.DrawLine(pen, inset, y, e.Item.Width - inset, y);
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            var color = e.Item.Selected ? Color.FromArgb(10, 48, 60) : Ink;
+            using (var brush = new SolidBrush(color))
+                e.Graphics.FillRectangle(brush, 1, 0, e.Item.Width - 2, e.Item.Height);
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            int em = e.TextFont.Height, mid = e.Item.Height / 2;
+            var rect = new Rectangle(3 * em, 0, e.Item.Width - 4 * em, e.Item.Height);
+            const TextFormatFlags format = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                                           TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, rect, e.TextColor, format);
+            if (e.Item == e.ToolStrip.Items[0])
+            {
+                int size = em * 3 / 2;
+                e.Graphics.DrawIcon(horse, new Rectangle(em * 3 / 4, mid - size / 2, size, size));
+                TextRenderer.DrawText(e.Graphics, GameCandidates.Release, e.TextFont, rect, Gold, format | TextFormatFlags.Right);
+                return;
+            }
+            var item = e.Item as ToolStripMenuItem;
+            if (item == null) return;
+            int d = Math.Max(4, em * 2 / 5), x = em * 3 / 2;
+            using (var pen = new Pen(Gold, Math.Max(1f, em / 13f)))
+            {
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                if (item.CheckOnClick)
+                {
+                    e.Graphics.DrawRectangle(pen, x - d, mid - d, 2 * d, 2 * d);
+                    if (item.Checked)
+                        e.Graphics.DrawLines(pen, new[] { new Point(x - d + 2, mid), new Point(x - 1, mid + d / 2),
+                            new Point(x + d - 1, mid - d / 2) });
+                }
+                else if (item == e.ToolStrip.Items[e.ToolStrip.Items.Count - 1])
+                {
+                    e.Graphics.DrawArc(pen, x - d, mid - d, 2 * d, 2 * d, -60, 300);
+                    e.Graphics.DrawLine(pen, x, mid - d - 1, x, mid);
+                }
+                else
+                {
+                    e.Graphics.DrawRectangle(pen, x - d, mid - d, 2 * d, d + d / 2);
+                    e.Graphics.DrawLine(pen, x, mid + d / 2, x, mid + d);
+                    e.Graphics.DrawLine(pen, x - d / 2, mid + d, x + d / 2, mid + d);
+                }
+            }
+        }
+    }
+
     internal sealed class PanelContext : ApplicationContext
     {
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -127,10 +229,17 @@ namespace Matou
         int checkedPid;
         volatile bool disposed;
         int latestSelection;
-        string[] latest;
+        CandidateMenu latest;
         IntPtr target;
         Rectangle previewArea;
-        static readonly string[] Sample = { "下路没闪", "下鹿没闪", "下路", "下鹿", "下", "下路没", "夏路" };
+        internal static readonly CandidateMenu Sample = new CandidateMenu("xia lu mei shan", new[] {
+            new CandidateRow("W", "下路没闪", ""),
+            new CandidateRow("P", "下路", "mei shan"),
+            new CandidateRow("F", "下路没⚡", ""),
+            new CandidateRow("S", "下鹿", "mei shan"),
+            new CandidateRow("F", "下鹿没闪", ""),
+            new CandidateRow("S", "夏路", "mei shan")
+        });
 
         internal PanelContext(string key, EventWaitHandle stop, EventWaitHandle demo)
         {
@@ -156,7 +265,8 @@ namespace Matou
             menu.Items.Add(segments);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出候选窗", null, delegate { ExitThread(); });
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · 0.5", Visible=true };
+            TrayRenderer.Apply(menu, icon);
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · " + GameCandidates.Release, Visible=true };
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
@@ -165,12 +275,12 @@ namespace Matou
 
         // Coalesce the latest state of each surface independently. For example,
         // the final menu hide and first progress update may reach the same tick.
-        void OnMenu(int index, string[] rows)
+        void OnMenu(int index, CandidateMenu page)
         {
             lock (gate)
             {
                 if (disposed) return;
-                latestSelection = index; latest = rows;
+                latestSelection = index; latest = page;
                 menuChanged = true;
                 PostDisplay();
             }
@@ -199,19 +309,19 @@ namespace Matou
         {
             if (disposed) return;
             int selected;
-            string[] rows;
+            CandidateMenu page;
             bool updateMenu, updateProgress;
             SegmentProgress state;
             lock (gate)
             {
-                selected = latestSelection; rows = latest;
+                selected = latestSelection; page = latest;
                 state = latestProgress;
                 updateMenu = menuChanged;
                 updateProgress = progressChanged;
                 queued = menuChanged = progressChanged = false;
                 latest = null; latestProgress = null;
             }
-            bool renderMenu = updateMenu && !paused && selected >= 0 && rows != null && rows.Length > 0;
+            bool renderMenu = updateMenu && !paused && selected >= 0 && page != null;
             bool renderProgress = updateProgress && showProgress && state != null;
             // Confirmation replaces the menu. Don't wait for the subsequent
             // hide packet if these updates are dispatched on different ticks.
@@ -236,7 +346,7 @@ namespace Matou
             if (renderMenu)
             {
                 menuAge.Restart();
-                panel.Present(area, selected, rows);
+                panel.Present(area, selected, page);
             }
             else if (updateMenu) HideMenu();
             if (renderProgress)
@@ -313,7 +423,7 @@ namespace Matou
             preview = true;
             menuAge.Restart();
             previewArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            panel.Present(previewArea, 2, Sample);
+            panel.Present(previewArea, 0, Sample);
         }
         void HideMenu()
         {

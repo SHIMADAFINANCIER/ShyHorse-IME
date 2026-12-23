@@ -39,40 +39,68 @@ local function unicode_prefix(text, length)
   return text:sub(1, utf8.offset(text, length + 1) - 1)
 end
 
--- A sentence assembled by Luna often has just one complete translation.
--- Look up one more reading of the final two syllables, using the same local
--- dictionary. This is optional on hosts without the Lua component API.
-local function second_reading(env, source, raw, cuts, n)
-  if not cuts or n < 3 or not Component then return end
-  local suffix = raw:sub(cuts[n-2]+1)
-  if #suffix < 3 then return end
-  if not env.lookup then
-    env.lookup = Component.Translator(env.engine, 'translator', 'script_translator')
+-- All four rewrite slots compete on the same scale. Start at the dictionary
+-- priority, demote successive choices by one, and break ties in insertion
+-- order (whole first). A missing kind never reserves a slot.
+local function ranked_rewrites(source, word, last)
+  local whole = lexicon.words[source]
+  if not last and utf8.len(source) == 1 and (not whole or whole.rank >= 4) then
+    return {} -- e.g. the low-priority 是 -> 4 rule must not reorder shi
   end
-  local segment = Segment(0, #suffix)
-  segment.tags = Set({'abc'})
-  local translation = env.lookup:query(suffix, segment)
-  if not translation then return end
-  local prefix = unicode_prefix(source, n-2)
-  local simplified = env.engine.context:get_option('zh_hans')
-  local examined = 0
-  for c in translation:iter() do
-    if c._end < #suffix or examined >= 6 then break end
-    examined = examined + 1
-    if han_length(c.text) == 2 then
-      local text = c.text
-      if simplified then
-        env.converter = env.converter or Opencc('t2s.json')
-        text = env.converter:convert(text)
-      end
-      if prefix .. text ~= source then return prefix .. text end
+
+  local rows = {}
+  local function add_choices(partial, preferred, entries, rank)
+    local used, priority = {}, 0
+    local function add(text)
+      if used[text] or text == source or text == word then return end
+      used[text] = true
+      rows[#rows+1] = {text=text, partial=partial, priority=priority, order=#rows+1}
+      priority = priority + 1
+    end
+    for _, text in ipairs(preferred or {}) do add(text) end
+    priority = math.max(priority, rank)
+    for _, text in ipairs(entries) do add(text) end
+  end
+
+  if not last then
+    local texts = {}
+    for _, v in ipairs(generate(source)) do
+      if v.label ~= '拼音' and v.label ~= '首字母' then texts[#texts+1] = v.text end
+    end
+    -- Respect protected expressions and leave ordinary typing alone.
+    if #texts == 0 then return rows end
+    -- Combinations made from component words follow direct dictionary hits.
+    add_choices(false, lexicon.whole[source], texts, whole and whole.rank or 6)
+  end
+  if word or last then
+    local prefix = word or source
+    local entry = lexicon.words[prefix]
+    if not entry or #entry > 0 then
+      local texts = {}
+      for _, v in ipairs(entry or {}) do texts[#texts+1] = v[1] end
+      add_choices(true, lexicon.splits[prefix], texts, entry and entry.rank or 6)
     end
   end
+  table.sort(rows, function(a, b)
+    if a.priority ~= b.priority then return a.priority < b.priority end
+    return a.order < b.order
+  end)
+  return rows
 end
 
--- Put up to two whole phrases first, then prefixes of different lengths.
--- The candidate end is a raw spelling offset, never the replacement's length.
-local function mixed_menu(input, ctx, raw, env)
+-- Use the spelling offsets supplied by Rime, even if the selected word has
+-- fewer/more characters than its source (e.g. 下路 -> BOT).
+local function spaced(raw, cuts, n)
+  local syllables, start = {}, 1
+  for i = 1, n do
+    if not cuts[i] then return raw:sub(1, cuts[n]) end
+    syllables[i] = raw:sub(start, cuts[i]):gsub("'", '')
+    start = cuts[i] + 1
+  end
+  return table.concat(syllables, ' ')
+end
+
+local function mixed_menu(input, ctx, raw)
   local completed = ctx:get_property('mafu_confirm') or ''
   if completed ~= '' then
     local c = Candidate('mafu_confirm', 0, #raw, completed, '  Enter 整句  Tab 分段')
@@ -83,115 +111,105 @@ local function mixed_menu(input, ctx, raw, env)
 
   local history = ctx:get_property('mafu_head') or ''
   local hint = ctx:get_property('mafu_tail') or ''
-  local seen, pool, full, cuts, length, source = {}, {}, {}, nil, nil, nil
-  local function emit(text, finish, kind, label, display)
-    if seen[text] then return false end
-    seen[text] = true
-    local c = Candidate(kind, 0, finish, text, label or '')
-    -- Rime appends any unconsumed spelling to the highlighted prefix.
-    if display then c.preedit = history .. (finish < #raw and raw:sub(1, finish) or display) end
-    yield(c)
-    return true
-  end
-
-  -- Bounded look-ahead; stream all remaining native candidates for paging.
+  local pool, cuts, length, source, choices = {}
   local step, stream, cursor = input:iter()
   local function next_candidate()
     cursor = step(stream, cursor)
     return cursor
   end
+  -- Custom phrases sometimes lack spaces. Look for an equivalent preedit
+  -- from Luna before falling back to exact native prefix boundaries.
   for i = 1, 36 do
     local c = next_candidate()
     if not c then break end
     pool[i] = c
     if i == 1 then
-      if c.start ~= 0 or c._end ~= #raw or c.type == 'reverse_lookup' or
-         c.type == 'punct' then break end
+      if c.start ~= 0 or c._end ~= #raw or c.type == 'reverse_lookup' or c.type == 'punct' then break end
       source = hint ~= '' and hint or c.text
       length = han_length(source)
-      if not length or length == 1 then break end
+      if not length then break end
+      if length == 1 then
+        choices = ranked_rewrites(source, nil, history ~= '')
+        if history == '' and #choices == 0 then break end
+      end
     end
     if c.start == 0 and c._end == #raw then
-      full[#full+1] = c
       cuts = cuts or syllable_cuts(c.preedit, raw, length)
     elseif cuts and c._end == cuts[1] and i >= 16 then
       break
     end
   end
-  if length and (length > 1 or history ~= '' or (#raw > 1 and lexicon.words[source])) then
-    local display = pool[1].preedit
-    if not display or display == '' then display = raw end
-    local variants = generate(source)
-    emit(source, #raw, 'mafu_whole', '  整句', display)
-    local second
-    if lexicon.words[source] and variants[1] then second = variants[1].text end
-    if not second then
-      for _, c in ipairs(full) do
-        if c.text ~= source and han_length(c.text) == length then second = c.text; break end
-      end
-    end
-    if not second and length > 2 then
-      local ok, answer = pcall(second_reading, env, source, raw, cuts, length)
-      if ok then second = answer end
-    end
-    if not second and variants[1] and han_length(variants[1].text) then second = variants[1].text end
-    if second then emit(second, #raw, 'mafu_whole', '  整句', display) end
 
-    -- Fall back to exact native prefix boundaries where a syllable spelling
-    -- differs from the raw keys (abbreviations, spelling corrections, etc.).
-    cuts = cuts or {}
-    local native = {}
-    for _, c in ipairs(pool) do
-      if c.start == 0 and c._end < #raw then
-        local n = han_length(c.text)
-        if n and n < length then
-          if not cuts[n] and c.text == unicode_prefix(source, n) then cuts[n] = c._end end
-          native[#native+1] = {text=c.text, finish=c._end, n=n}
-        end
-      end
-    end
-    local function offer_prefix(n, text, finish)
-      if not finish or finish <= 0 or finish >= #raw then return end
-      emit(text, finish, 'mafu_prefix_' .. n, '  短词', display)
-    end
-    local preferred
-    for n = math.min(3, length-1), 2, -1 do
-      local term = unicode_prefix(source, n)
-      if cuts[n] and (lexicon.terms[term] or lexicon.words[term]) then
-        preferred = n
-        break
-      end
-    end
-    preferred = preferred or (length > 2 and cuts[2] and 2) or 1
-    local word = unicode_prefix(source, preferred)
-    local alts = lexicon.words[word] or {}
-    offer_prefix(preferred, word, cuts[preferred])
-    if alts[1] then offer_prefix(preferred, alts[1][1], cuts[preferred]) end
-    if preferred ~= 1 then offer_prefix(1, unicode_prefix(source, 1), cuts[1]) end
-    if length == 4 then
-      local n = length - 1
-      offer_prefix(n, unicode_prefix(source, n), cuts[n])
-    end
-    if alts[2] then offer_prefix(preferred, alts[2][1], cuts[preferred]) end
-    for _, c in ipairs(native) do
-      if cuts[c.n] == c.finish then offer_prefix(c.n, c.text, c.finish) end
-    end
-    for i = 3, #alts do offer_prefix(preferred, alts[i][1], cuts[preferred]) end
-    for n = 1, math.min(length-1, 12) do
-      offer_prefix(n, unicode_prefix(source, n), cuts[n])
-    end
-    for _, item in ipairs(variants) do
-      emit(item.text, #raw, 'mafu_whole', '  ' .. item.label, display)
-    end
-  end
-  local function native_candidate(c)
+  local seen, count = {}, 0
+  local function native(c)
     if not seen[c.text] then
       seen[c.text] = true
+      count = count + 1
       yield(c)
     end
   end
-  for _, c in ipairs(pool) do native_candidate(c) end
-  for c in next_candidate do native_candidate(c) end
+  if length and (length > 1 or history ~= '' or #choices > 0) then
+    cuts = cuts or {}
+    cuts[length] = #raw
+    for _, c in ipairs(pool) do
+      if c.start == 0 and c._end < #raw then
+        local n = han_length(c.text)
+        if n and n < length and not cuts[n] and c.text == unicode_prefix(source, n) then
+          cuts[n] = c._end
+        end
+      end
+    end
+    local function emit(text, n, kind, label)
+      if not text or seen[text] or not cuts[n] then return end
+      seen[text] = true
+      count = count + 1
+      local c = Candidate(kind, 0, cuts[n], text, '  ' .. label)
+      c.preedit = history .. spaced(raw, cuts, n)
+      yield(c)
+    end
+    -- Prefer a known game term. Otherwise allow an ordinary two-syllable
+    -- selection, or the first syllable when it has its own alternatives.
+    local prefix
+    for n = math.min(3, length-1), 1, -1 do
+      local term = unicode_prefix(source, n)
+      if cuts[n] and (lexicon.terms[term] or lexicon.words[term] or lexicon.splits[term]) then
+        prefix = n
+        break
+      end
+    end
+    if not prefix and length > 2 and cuts[2] then prefix = 2 end
+    if not prefix and length > 1 and cuts[1] then prefix = 1 end
+    local word = prefix and unicode_prefix(source, prefix)
+    emit(source, length, 'mafu_whole', history ~= '' and '正常输入' or '正常整句')
+    if prefix then
+      emit(word, prefix, 'mafu_prefix_' .. prefix, '正常短词')
+    else
+      -- Last syllable, or no safe prefix boundary: take a second original.
+      for _, c in ipairs(pool) do
+        if count == 2 then break end
+        if c._end == #raw then native(c) end
+      end
+    end
+    if count == 2 then
+      for _, row in ipairs(choices or ranked_rewrites(source, word, false)) do
+        if count >= 6 then break end
+        if row.partial then
+          local kind = prefix and 'mafu_split_' .. prefix or 'mafu_last'
+          emit(row.text, prefix or length, kind, '分段替写')
+        elseif history == '' then
+          emit(row.text, length, 'mafu_rewrite', '整句替写')
+        else
+          emit(row.text, length, 'mafu_rest', '余段替写')
+        end
+      end
+    end
+    -- Keep additional normal segment boundaries accessible on later pages.
+    for n = 1, math.min(length-1, 12) do
+      if cuts[n] then emit(unicode_prefix(source, n), n, 'mafu_prefix_' .. n, '正常短词') end
+    end
+  end
+  for _, c in ipairs(pool) do native(c) end
+  for c in next_candidate do native(c) end
 end
 
 local function clear_draft(ctx)
@@ -260,7 +278,7 @@ local function take_choice(env, ctx, app, code)
   f.chosen[n] = c.text
   local suffix
   if rest ~= '' then
-    local cut = tonumber(c.type:match('^mafu_prefix_(%d+)$'))
+    local cut = tonumber(c.type:match('^mafu_prefix_(%d+)$') or c.type:match('^mafu_split_(%d+)$'))
     if cut and first then
       local p = utf8.offset(first.text, cut+1)
       if p then suffix = first.text:sub(p) end
@@ -351,7 +369,7 @@ local function process_segments(key, env, app)
     end
     if f.phase == 'confirm' then return confirm_key(env, ctx, code) end
     if is_return(code) or code == 0xff09 then return accepted end
-    if code == 56 or code == 57 or code == 48 then return accepted end
+    if code == 48 or (code > 48 + env.page_size and code <= 57) then return accepted end
     if (code >= 97 and code <= 122) or code == 39 then
       -- The user may finish typing the tail after picking an early word.
       -- Undo should keep the added letters, not bring back a stale prediction.
@@ -364,7 +382,7 @@ local function process_segments(key, env, app)
     end
   end
   if not enabled or modified or not ctx:is_composing() then return noop end
-  if code == 32 or (code >= 49 and code <= 55) then return take_choice(env, ctx, app, code) end
+  if code == 32 or (code >= 49 and code <= 48 + env.page_size) then return take_choice(env, ctx, app, code) end
   if f and code ~= 0xff52 and code ~= 0xff54 and code ~= 0xff55 and code ~= 0xff56 and
       code ~= 45 and code ~= 61 then
     stop_flow(env, ctx)

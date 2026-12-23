@@ -15,8 +15,8 @@ __patch:
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "0.5"
-  description: "整句与短词同页。逐词选完后，回车确认整句，Tab 分段，空格取下一段。"
+  version: "0.6"
+  description: "一页六项。1、2 正常输入，3～6 按优先级混排整句与分段替写。逐段选完后按 Tab 分段上屏。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
 ascii_composer:
@@ -25,7 +25,7 @@ ascii_composer:
     switch_key/Caps_Lock: noop
 
 menu:
-  page_size: 7
+  page_size: 6
 
 translator:
   dictionary: luna_pinyin
@@ -50,18 +50,44 @@ engine:
     - lua_filter@*mafu_filter
 
 style:
+  color_scheme: shyhorse
+  color_scheme_dark: shyhorse
   inline_preedit: false
   horizontal: false
+  font_face: Microsoft YaHei UI
+  label_font_face: Georgia
+  comment_font_face: Microsoft YaHei UI
   font_point: 14
   label_font_point: 11
-  comment_font_point: 11
-  label_format: "%s."
+  comment_font_point: 10
+  label_format: "%s"
   candidate_abbreviate_length: 0
   layout:
+    min_width: 230
     max_width: 680
+    border_width: 1
     candidate_spacing: 8
     hilite_padding: 4
     margin_x: 12
     margin_y: 12
-    corner_radius: 10
-    round_corner: 6
+    corner_radius: 6
+    round_corner: 2
+
+# Weasel uses BGR. Keep these colors local to this schema.
+preset_color_schemes:
+  shyhorse:
+    name: 马头输入法
+    back_color: 0x231806
+    border_color: 0x4686a9
+    text_color: 0x7fc2e3
+    hilited_text_color: 0xe0e065
+    hilited_back_color: 0x30240a
+    candidate_text_color: 0xd7e8ee
+    candidate_back_color: 0x231806
+    label_color: 0x85c4de
+    comment_text_color: 0x8ac1e2
+    hilited_candidate_text_color: 0xdff4ff
+    hilited_candidate_back_color: 0x4f4008
+    hilited_label_color: 0xe0e065
+    hilited_comment_text_color: 0xdfe7d1
+    hilited_mark_color: 0xcbc808
