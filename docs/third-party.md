@@ -16,7 +16,12 @@
 
 ## 小狼毫与 Rime
 
-[安装脚本](../installer/Install-Mafu.ps1) 优先使用已有的小狼毫。未检测到时，向导会从[官方发行页](https://github.com/rime/weasel/releases/tag/0.18.0)下载并校验小狼毫 0.18.0。以下列出马头输入方案使用的主要组件，具体版本及完整依赖以本机小狼毫发行包为准。
+`Setup.exe` 内置[小狼毫 0.18.0 官方发行版](https://github.com/rime/weasel/releases/tag/0.18.0)的原始安装包 `weasel-0.18.0.0-installer.exe`，未作修改。[安装脚本](../installer/Install-Mafu.ps1)优先使用已有的小狼毫。未检测到时，向导会在本地[校验安装包](../installer/Get-WeaselInstaller.ps1)并离线安装。文件缺失或校验失败时，向导会停止并提示重新获取完整的 `Setup.exe`。
+
+- 官方文件的 SHA-256 为 `F2EEBDC008DF4516A3392FB581885974A1AF4A66AEF8609BBDC9F7910B9943A8`。
+- 小狼毫的[对应版本源码与构建说明](https://github.com/rime/weasel/tree/0.18.0)、[子模块清单](https://github.com/rime/weasel/blob/0.18.0/.gitmodules)及[许可证](https://github.com/rime/weasel/blob/0.18.0/LICENSE.txt)由 Rime 项目提供。获取包含子模块的源码可运行 `git clone --recursive --branch 0.18.0 https://github.com/rime/weasel.git`。
+
+以下列出马头输入方案使用的主要组件，具体版本及完整依赖以本机小狼毫发行包为准。
 
 | 组件及上游项目 | 用途 | 上游许可 |
 | --- | --- | --- |

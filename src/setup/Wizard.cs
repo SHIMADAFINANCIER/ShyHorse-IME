@@ -668,7 +668,7 @@ namespace Mafu.Setup
             else
             {
                 Heading("安装选项", hasHost ? "已安装小狼毫，向导会直接使用现有版本。" :
-                    "未检测到小狼毫。向导将从 Rime 官方下载、校验并安装小狼毫 0.18.0。");
+                    "未检测到小狼毫。将校验并安装内置的小狼毫 0.18.0，无需联网。");
                 Option("安装推荐词库", hasData ? "检测到保留的个人词库，将继续使用，不重复导入。" :
                     "仅含 1 条示例「你家里人身体健康 → 你｜+｜里人｜身体健康」，可编辑或删除。",
                     Choices.Recommended, !hasData, value => Choices.Recommended = value);
@@ -684,7 +684,7 @@ namespace Mafu.Setup
             if (remove) Line("移除内容", "马头输入法及对局候选窗");
             else Line("程序目录", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MatouInput"));
             Line("小狼毫", remove ? (Choices.RemoveHost ? "同时卸载" : hasHost ? "保留" : "未安装") :
-                hasHost ? "复用现有版本" : "下载并安装 0.18.0", remove && Choices.RemoveHost);
+                hasHost ? "复用现有版本" : "离线安装内置版本 0.18.0", remove && Choices.RemoveHost);
             if (remove || Upgrade)
             {
                 Line("词库和设置", Choices.Erase ? "永久删除马头输入法的个人数据" : "全部保留", Choices.Erase);

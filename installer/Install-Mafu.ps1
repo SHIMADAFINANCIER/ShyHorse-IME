@@ -21,10 +21,6 @@ function Write-MafuStage([int]$value, [string]$text) {
     if ($Wizard) { Write-Output "MAFU_STAGE $value $text" }
     else { Write-Output $text }
 }
-$version = '0.18.0.0'
-$file = "weasel-$version-installer.exe"
-$url = "https://github.com/rime/weasel/releases/download/0.18.0/$file"
-$sha = 'F2EEBDC008DF4516A3392FB581885974A1AF4A66AEF8609BBDC9F7910B9943A8'
 $rel = @('mafu.schema.yaml','mafu_phrase.txt','lua\mafu_filter.lua','lua\mafu_engine.lua','lua\mafu_data.lua')
 $encoding = [Text.UTF8Encoding]::new($false, $true)
 $patchLine = '  "schema_list/@before 0": { schema: mafu }  # mafu-profile'
@@ -94,18 +90,9 @@ function Invoke-MafuDeploy([string]$folder) {
 }
 
 function Install-MafuHost {
-    $cache = Join-Path $PSScriptRoot '.build'
-    $setup = Join-Path $cache $file
-    if (!(Test-Path -LiteralPath $setup)) {
-        New-Item -Path $cache -ItemType Directory -Force | Out-Null
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Write-MafuStage 18 '正在从 Rime 官方 GitHub 下载小狼毫 0.18.0…'
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $setup -TimeoutSec 150
-    }
-    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $sha) {
-        throw "安装包与官方发行文件的校验值不同，已停止。请检查 $setup"
-    }
-    Write-MafuStage 25 '已校验官方安装包。正在安装小狼毫…'
+    Write-MafuStage 18 '正在校验内置的小狼毫安装包…'
+    $setup = & (Join-Path $PSScriptRoot 'installer\Get-WeaselInstaller.ps1')
+    Write-MafuStage 25 '校验通过，正在离线安装小狼毫…'
     $proc = Start-Process -FilePath $setup -ArgumentList '/S' -WorkingDirectory "$env:SystemRoot\System32" -WindowStyle Hidden -PassThru
     if (!$proc.WaitForExit(180000)) { throw '小狼毫安装尚未结束。请等待安装结束后再运行本脚本。' }
     if ($proc.ExitCode -ne 0) { throw "小狼毫安装没有完成，返回值 $($proc.ExitCode)。" }
@@ -132,6 +119,7 @@ foreach ($fileName in $MafuPayload) {
 $filterSource = [IO.File]::ReadAllText((Join-Path $source 'lua\mafu_filter.lua'), $encoding)
 if (!$filterSource.Contains('__MATOU_PIPE_KEY__')) { throw '输入法候选配置与安装包版本不匹配。' }
 if ($CheckOnly) {
+    if (!$install) { [void](& (Join-Path $PSScriptRoot 'installer\Get-WeaselInstaller.ps1')) }
     Write-Output ("马头输入法版本  " + $mafuVersion)
     Write-Output ("小狼毫目录  " + $install)
     Write-Output ("方案目录  " + (Get-MafuUserPath))
@@ -150,6 +138,7 @@ $fresh = !$install -and !(Test-Path -LiteralPath (Get-MafuUserPath))
 if (!$install -and $InstallWeasel) {
     Install-MafuHost
     $install = Get-MafuWeaselRoot
+    if (!$install) { throw '安装后仍未检测到小狼毫。请确认已允许系统授权，并在小狼毫安装完成后重试。' }
     Assert-MafuUserPath $previousApp
 }
 if (!$install) { throw '未检测到小狼毫。请先安装小狼毫 0.18.0 或运行马头输入法安装向导。' }

@@ -298,6 +298,7 @@ internal static class WizardTest
                 "upgrade imported defaults");
             Click(form, "下一步");
             Require(form.Page == WizardForm.Step.Confirm, "missing confirmation");
+            if (!remove) Require(Find<Label>(form, "复用现有版本") != null, "existing Weasel was not reused");
             Capture(form, prefix + "-confirm");
             Click(form, "上一步");
             if (remove) Require(form.Choices.Erase && form.Choices.RemoveHost, "lost removal settings");
@@ -429,8 +430,12 @@ internal static class WizardTest
             Click(form, "下一步");
             Require(!Find<CheckBox>(form, "安装推荐词库").Enabled &&
                 !form.Choices.Recommended, "reinstall would overwrite personal words");
+            Require(Find<Label>(form, "未检测到小狼毫。将校验并安装内置的小狼毫 0.18.0，无需联网。") != null,
+                "offline Weasel installation not disclosed");
+            Capture(form, "offline-options");
             Click(form, "下一步");
-            Require(Find<Label>(form, "下载并安装 0.18.0") != null, "missing host was not disclosed");
+            Require(Find<Label>(form, "离线安装内置版本 0.18.0") != null, "missing offline confirmation");
+            Capture(form, "offline-confirm");
             int tutorials = 0;
             form.OpenTutorial = delegate { ++tutorials; return Task.FromResult(true); };
             form.Apply = delegate { throw new InvalidOperationException("模拟失败"); };
@@ -482,11 +487,25 @@ internal static class WizardTest
             WizardPayload.WithFiles(payload, root => {
                 stage = root;
                 foreach (var file in new[] {
-                    "Install-Mafu.ps1", "Uninstall.exe", @"installer\MatouCandidates.exe",
+                    "Install-Mafu.ps1", "Uninstall.exe", @"installer\MatouCandidates.exe", @"installer\Get-WeaselInstaller.ps1",
                     @"installer\MafuControl.exe", @"installer\MafuControl32.exe", @"installer\WebView2Loader.dll",
                     @"installer\Microsoft.Web.WebView2.Core.dll", @"installer\Microsoft.Web.WebView2.WinForms.dll",
                     @"rime\mafu.schema.yaml", @"rime\lua\mafu_filter.lua", @"source\tools\Package.ps1"
                 }) Require(File.Exists(Path.Combine(root, file)), "Missing embedded component " + file);
+                string weasel = Path.Combine(root, @"installer\weasel-0.18.0.0-installer.exe");
+                Require(File.Exists(weasel), "Missing offline Weasel installer");
+                using (var file = File.OpenRead(weasel))
+                using (var hash = System.Security.Cryptography.SHA256.Create())
+                    Require(BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "") ==
+                        "F2EEBDC008DF4516A3392FB581885974A1AF4A66AEF8609BBDC9F7910B9943A8",
+                        "Offline Weasel installer checksum mismatch");
+                foreach (string file in new[] { "Install-Mafu.ps1", @"installer\Get-WeaselInstaller.ps1" })
+                {
+                    string script = File.ReadAllText(Path.Combine(root, file));
+                    foreach (string download in new[] { "Invoke-WebRequest", "Invoke-RestMethod", "github.com" })
+                        Require(script.IndexOf(download, StringComparison.OrdinalIgnoreCase) < 0,
+                            "Unexpected download in " + file + ": " + download);
+                }
                 foreach (var name in new[] { "matou-profile.json", "matou-user.tsv", "*.cmd" })
                     Require(Directory.GetFiles(root, name, SearchOption.AllDirectories).Length == 0, "Unexpected package entry " + name);
                 Require(!Directory.Exists(Path.Combine(root,@"source\lexicon\variants")) &&
@@ -510,7 +529,7 @@ internal static class WizardTest
             });
         }
         Require(stage != null && !Directory.Exists(stage), "Installer staging directory was not cleaned up.");
-        Console.WriteLine("PASS setup extraction, component versions, matching logos and cleanup");
+        Console.WriteLine("PASS setup extraction, offline Weasel checksum, component versions, matching logos and cleanup");
     }
 
     [STAThread]

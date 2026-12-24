@@ -8,10 +8,10 @@ try {
     $release = & "$package\installer\Get-MafuVersion.ps1"
     $binaryVersion = & "$package\installer\Get-MafuVersion.ps1" -Binary
 
-    # Use explicit paths so local data, downloaded installers and test output cannot enter the ZIP.
+    # Only include explicitly listed files and the verified offline prerequisite.
     $runtime = @(
         'LICENSE','README.md','assets/候选窗预览.png','assets/ShyHorse.png','Install-Mafu.ps1','Uninstall.exe',
-        'installer/Common.ps1','installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
+        'installer/Common.ps1','installer/Get-MafuVersion.ps1','installer/Get-WeaselInstaller.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'installer/Mafu.ico','installer/MafuControl.exe','installer/MafuControl32.exe','installer/MatouCandidates.exe',
         'installer/Microsoft.Web.WebView2.Core.dll','installer/Microsoft.Web.WebView2.WinForms.dll','installer/WebView2Loader.dll',
         'installer/WebView2-LICENSE.txt','installer/WebView2-NOTICE.txt',
@@ -23,7 +23,7 @@ try {
         'docs/images/custom-dictionary.gif',
         'assets/App.manifest','assets/候选窗预览.png','assets/ShyHorse.png','assets/ShyHorseNod.png','assets/ShyHorseLaugh.png',
         'assets/TutorialMenu.png','assets/Alipay.jpg','assets/WeChat.jpg',
-        'installer/Install-Mafu.ps1','installer/Common.ps1',
+        'installer/Install-Mafu.ps1','installer/Common.ps1','installer/Get-WeaselInstaller.ps1',
         'installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'lexicon/pinyin/拼音对照表.tsv','lexicon/pinyin/首字母.tsv','lexicon/recommended.tsv',
         'src/rime/mafu.schema.yaml','src/rime/mafu_filter.lua','src/rime/rules/mafu_engine.lua',
@@ -42,6 +42,10 @@ try {
         'tools/Export-Profile.ps1','tools/Restore-WebView.ps1'
     )
     $files = [ordered]@{}
+    # Weasel has its own upstream version, verified by digest rather than the IME version.
+    $weasel = & "$package\installer\Get-WeaselInstaller.ps1"
+    $weaselName = Split-Path -Leaf $weasel
+    $files.Add("installer/$weaselName", $weasel)
     foreach ($name in $runtime) {
         $path = Join-Path $package $name
         if ($name -like '*.exe' -and (Get-Item -LiteralPath $path).VersionInfo.FileVersion -ne $binaryVersion) {
@@ -54,7 +58,7 @@ try {
     # Keep a single copy of the GIFs. Only the archive's front page needs a
     # source/ prefix. The original source/README.md stays byte-for-byte intact.
     $readme = [IO.File]::ReadAllText($files['source/README.md'])
-    $readme = $readme -creplace '(\]\(|src=")(?=(docs|src|lexicon|installer|tests|tools)(?:/|\)))', '${1}source/'
+    $readme = $readme -creplace '(\]\(|src=")(?=(docs|src|lexicon|installer|vendor|tests|tools)(?:/|\)))', '${1}source/'
     $readme = $readme -creplace '\[([^\]]+)\]\(legacy/clipboard/?\)', '$1'
     [IO.File]::WriteAllText($files['README.md'], $readme, [Text.UTF8Encoding]::new($false))
 
@@ -94,6 +98,8 @@ try {
         $public.Add($name, $files[$name])
     }
     foreach ($name in $source) { $public.Add("source/$name", $files["source/$name"]) }
+    # Keep the source tree rebuildable without putting a second copy inside Setup.exe.
+    $public.Add("source/vendor/weasel/$weaselName", $weasel)
     # The old clipboard tool's tables are optional test fixtures. Never embed
     # them in Setup.exe or deploy them as an alternate recommendation source.
     foreach ($name in 'lexicon/variants/中文替写词表.json','lexicon/variants/补充替写词表.tsv',

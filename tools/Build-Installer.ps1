@@ -20,9 +20,12 @@ try {
         return
     }
     # Only .build/package mirrors the installed layout. Compile tools and tests outside it.
+    $weasel = & .\installer\Get-WeaselInstaller.ps1 -Directory (Join-Path $PWD 'vendor\weasel')
     $package = Join-Path $PWD '.build\package'
     $setup = Join-Path $package 'installer'
     New-Item -ItemType Directory -Force -Path $setup, '.build\tests', "$package\assets" | Out-Null
+    # Installation only. Do not add this installer to the registered application files.
+    Copy-Item -LiteralPath $weasel, 'installer\Get-WeaselInstaller.ps1' -Destination $setup -Force
     & .\tools\ExportRime.ps1 -Destination "$package\rime"
     & .\tools\Export-Profile.ps1 -Destination '.build\profile'
     & .\tools\Restore-WebView.ps1 -Destination $setup
