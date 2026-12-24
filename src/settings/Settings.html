@@ -117,6 +117,7 @@
     <li class="current">打开设置</li>
     <li>新增词条</li>
     <li>模拟对局</li>
+    <li>词库技巧</li>
   </ol>
   <button type="button" data-skip>跳过教程</button>
 </header>
@@ -139,6 +140,12 @@
   </div>
 </section>
  <div class="guide-task" hidden>
+   <p class="guide-ime-check" hidden>
+     <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+       <circle cx="12" cy="12" r="10"/><path d="M12 6.5v6" stroke-linecap="round"/><circle cx="12" cy="16.7" r="1.2" fill="currentColor" stroke="none"/>
+     </svg>
+     <span>请确认已切换到<strong>「马头输入法」</strong>，并开启<strong>中文模式</strong></span>
+   </p>
    <div class="guide-instruction">
      <h2 aria-live="polite"></h2>
      <button type="button" data-fill hidden>填入示例</button>
@@ -146,9 +153,41 @@
    <div class="guide-example" hidden><span>你家里人身体健康</span> → <span>你+里人身体健康</span></div>
    <p class="guide-note"></p>
  </div>
+ <section class="guide-tips" hidden aria-label="词库技巧">
+   <article>
+     <button type="button" data-zoom aria-label="放大词库管理截图">
+       <img src="https://matou.invalid/tutorial-library.png" alt="词库管理页，左侧是新建、导入和导出，右侧是新增词条和编辑原词" draggable="false">
+     </button>
+     <div>
+       <h2 tabindex="-1">管理和分享词库</h2>
+       <p>在<strong>词库管理</strong>左侧可以<strong>新建词库</strong>或给词库改名。选中词条，在右侧编辑原词和替写。</p>
+       <p>选中词库，点<strong>导出</strong>即可复制分享。收到词库后，复制全文，点<strong>导入</strong>，预览后确认。</p>
+     </div>
+   </article>
+   <article>
+     <button type="button" data-zoom aria-label="放大常用词拼音截图">
+       <img src="https://matou.invalid/tutorial-pinyin.png" alt="新增词条，原词为下路没闪，常用词拼音设为小写 a，替写结果留空" draggable="false">
+     </button>
+     <div>
+       <h2>用一个字母调出整句</h2>
+       <p>点<strong>新增词条</strong>，原词填「下路没闪」，<strong>常用词拼音</strong>填小写 <kbd>a</kbd>，然后保存。</p>
+       <p>如果把<strong>替写结果</strong>设为「下路没有闪现」，输入 <kbd>a</kbd> 后，默认这样选词。</p>
+       <dl>
+         <dt><kbd>1</kbd> 选原词</dt><dd>下路没闪</dd>
+         <dt><kbd>空格</kbd> 选替写</dt><dd>下路没有闪现</dd>
+       </dl>
+       <p>无替写时，空格选原词。按 <kbd>Enter</kbd> 发送。</p>
+     </div>
+   </article>
+ </section>
+ <dialog class="guide-zoom" aria-labelledby="guide-zoom-title">
+   <header><strong id="guide-zoom-title"></strong><button type="button" data-collapse>关闭</button></header>
+   <div><img alt=""></div>
+ </dialog>
  <div class="guide-actions" hidden>
    <button type="button" data-restart>再练一次</button>
-   <button type="button" data-finish>完成</button>
+   <button type="button" data-tips>下一步 · 词库技巧 →</button>
+   <button type="button" data-finish hidden>完成教程</button>
  </div>
 </div></template>
 <script>/*TUTORIAL_JS*/</script>

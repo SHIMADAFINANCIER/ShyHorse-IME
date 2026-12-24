@@ -11,25 +11,30 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   const follow = q('[data-follow]'), save = q('.save'), chat = q('.chat input');
   q('.cuts').inert = true;
   const task = q('.guide-task'), helper = q('[data-fill]'), finish = q('.guide-actions');
+  const zoom = q('.guide-zoom');
   let phase = '', expected = '', typed = '';
   const atChat = () => guide.dataset.mode === 'chat';
 
   function step(mode) {
     if (guide.dataset.mode === mode) return;
     guide.dataset.mode = mode;
-    const index = mode === 'intro' ? 0 : mode === 'chat' ? 2 : 1;
+    const index = {intro: 0, text: 1, grid: 1, chat: 2, tips: 3}[mode];
     all('.guide-steps li').forEach((li, i) => {
       li.classList.toggle('current', i === index);
       if (i === index) li.setAttribute('aria-current', 'step');
       else li.removeAttribute('aria-current');
     });
-    task.hidden = index === 0;
+    task.hidden = mode === 'intro' || mode === 'tips';
+    q('.guide-tips').hidden = mode !== 'tips';
+    q('[data-tips]').hidden = mode === 'tips';
+    q('[data-finish]').hidden = mode !== 'tips';
     q('.guide-intro').hidden = index !== 0;
     q('.guide-example').hidden = mode !== 'text';
     window.scrollTo(0, 0);
   }
 
   function instruct(title, note, action, handler) {
+    q('.guide-ime-check').hidden = phase !== 'start' && phase !== 'spelling';
     q('.guide-instruction h2').textContent = title;
     q('.guide-note').textContent = note;
     helper.hidden = !action;
@@ -110,6 +115,7 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   function practice() {
     clearTargets();
     step('chat');
+    q('.lib-editor').hidden = false;
     phase = 'start';
     expected = 'Enter';
     typed = '';
@@ -182,7 +188,7 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     };
     if (phase === 'complete') {
       expected = '';
-      instruct('恭喜，你已经学会使用马头输入法！', '空格填入首段，Enter 发送。之后每段依次按 Enter、空格、Enter。');
+      instruct('四段都发送成功了！', '空格填入首段，Enter 发送。之后每段依次按 Enter、空格、Enter。');
       q('.chat').hidden = q('.keys').hidden = q('[data-skip]').hidden = true;
       q('[data-replay]').hidden = true;
       finish.hidden = false;
@@ -199,7 +205,7 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     configureKeys();
   }
   document.addEventListener('keydown', e => {
-    if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (zoom.open || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if (!atChat() || phase === 'complete') return;
     if (e.target.closest?.('button') && ['Enter',' '].includes(e.key)) return;
@@ -215,6 +221,24 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     }
   }, true);
   q('[data-begin]').onclick = start;
+  q('[data-tips]').onclick = () => {
+    step('tips');
+    q('.lib-editor').hidden = true;
+    q('.guide-tips h2').focus({preventScroll:true});
+  };
+  for (const button of all('[data-zoom]')) {
+    button.onclick = () => {
+      const image = button.querySelector('img');
+      q('#guide-zoom-title').textContent = button.closest('article').querySelector('h2').textContent;
+      const preview = zoom.querySelector('img');
+      preview.src = image.src;
+      preview.alt = image.alt;
+      zoom.showModal();
+      preview.parentElement.scrollTo(0, 0);
+    };
+  }
+  q('[data-collapse]').onclick = () => zoom.close();
+  zoom.onclick = e => { if (e.target === zoom) zoom.close(); };
   q('[data-skip]').onclick = q('[data-finish]').onclick = close;
   q('[data-restart]').onclick = q('[data-replay]').onclick = practice;
   step('intro');

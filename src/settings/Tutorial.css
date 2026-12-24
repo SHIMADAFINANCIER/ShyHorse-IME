@@ -115,11 +115,41 @@
 #guide .guide-note {margin:9px auto 0;font-size:15px;color:#b0c7ca;text-wrap:balance}
 #guide :is([data-fill],.guide-actions button) {font:inherit;color:#e8cb8f;cursor:pointer;padding:6px 15px;border:1px solid #917341;background:linear-gradient(#23383c,#11222b)}
 #guide :is([data-fill],.guide-actions button):hover {color:#fff2cb;background:#143c47}
+#guide[data-mode=text] [data-fill] {
+  position:relative;min-width:146px;min-height:48px;margin-inline:46px;
+  font-size:19px;font-weight:700;letter-spacing:1px;color:#211708;
+  border:1px solid #ffdf8e;background:linear-gradient(#ffe4a2,#e9b657);
+  box-shadow:inset 0 0 0 2px #8455104d,0 0 20px #e8b24840;
+}
+#guide[data-mode=text] [data-fill]:hover {background:#ffeaaf;box-shadow:0 0 24px #ffc35670}
+#guide[data-mode=text] [data-fill]:focus-visible {outline:2px solid var(--libCyan);outline-offset:3px}
+#guide[data-mode=text] [data-fill]:active {background:#e7b258}
+#guide[data-mode=text] [data-fill]::before,
+#guide[data-mode=text] [data-fill]::after {
+  content:"";position:absolute;top:calc(50% - 11px);width:32px;height:22px;pointer-events:none;
+  background:#ff625b;clip-path:polygon(0 40%,68% 40%,47% 9%,68% 9%,100% 50%,68% 91%,47% 91%,68% 60%,0 60%);
+}
+#guide[data-mode=text] [data-fill]::before {right:calc(100% + 12px)}
+#guide[data-mode=text] [data-fill]::after {left:calc(100% + 12px);transform:scaleX(-1);--nudge:-6px}
+@media (prefers-reduced-motion:no-preference) {
+  #guide[data-mode=text] [data-fill]::before,
+  #guide[data-mode=text] [data-fill]::after {animation:guide-point 1s ease-in-out 3}
+}
+@keyframes guide-point {50% {translate:var(--nudge,6px) 0}}
+#guide .guide-ime-check {
+  display:flex;align-items:center;justify-content:center;gap:12px;width:fit-content;
+  margin:0 auto 18px;padding:10px 22px;border:1px solid #bd5750;background:#321e24;
+  color:#ffe6dc;font-size:clamp(16px,2vw,19px);font-weight:600;text-wrap:balance;
+}
+#guide .guide-ime-check svg {flex:none;color:#ff7869}
+#guide .guide-ime-check strong {color:#ffbd90;white-space:nowrap}
+#guide .guide-task:has(.guide-ime-check:not([hidden])) {padding-block:clamp(12px,3vh,28px) 12px}
 #guide .guide-example {display:flex;justify-content:center;gap:16px;align-items:center;flex-wrap:wrap;margin:24px auto 16px;font-size:clamp(16px,2.3vw,23px);color:#b29863;font-weight:600}
 #guide .guide-example span:first-child {color:#a5e372}
 #guide .guide-example span:last-child {color:#ff9286}
 #guide .guide-actions {margin:14px auto 30px;display:flex;gap:14px}
-#guide .guide-actions [data-finish] {border-color:#52c7c0;color:#8de8e3;background:#0c3740;min-width:106px}
+#guide .guide-actions :is([data-tips],[data-finish]) {border-color:#52c7c0;color:#8de8e3;background:#0c3740;min-width:106px}
+#guide .guide-actions :is([data-tips],[data-finish]):hover {color:#efffff;background:#10525a}
 #shy-dict-studio #guide .lib-editor {margin:6px auto 22px;width:min(95%,990px)}
 #shy-dict-studio #guide:is([data-mode=text],[data-mode=chat]) .lib-editor {width:min(94%,820px)}
 #guide[data-mode=text] .guide-task {padding-top:clamp(18px,14vh,134px)}
@@ -179,10 +209,13 @@
   #guide #studio-pair .mp .preview {gap:8px}
   #guide #studio-pair .mp .chat input {font-size:15px;letter-spacing:0}
   #guide .guide-task {padding:16px 10px 12px}
+  #guide .guide-ime-check {gap:8px;padding:7px 10px;margin-bottom:12px}
   #guide .guide-note {font-size:13px}
   #guide .guide-example {gap:6px}
 }
 @media (max-height:690px) {
+  #guide .guide-ime-check {padding-block:6px;margin-bottom:8px}
+  #guide .guide-task:has(.guide-ime-check:not([hidden])) {padding-block:10px 6px}
   #guide .guide-task,#guide[data-mode=text] .guide-task {padding-block:14px 9px}
   #guide .guide-instruction {min-height:32px}
   #guide .guide-example {margin:10px auto}
@@ -190,4 +223,56 @@
   #guide #studio-pair .mp .stage {min-height:190px}
   #guide #studio-pair .mp .snap img {max-height:215px}
   #guide #studio-pair .mp .arena .stage:has(.sent.complete) {min-height:140px}
+}
+
+/* 词库技巧使用静态示例，不连接个人词库。 */
+#guide .guide-tips {
+  flex:1;display:grid;align-content:center;padding:0 clamp(16px,3.4vw,40px);
+}
+#guide .guide-tips article {
+  display:grid;grid-template-columns:minmax(0,1fr) 35%;align-items:center;
+  gap:clamp(20px,3.2vw,40px);padding-block:clamp(16px,3.1vh,30px);
+}
+#guide .guide-tips article + article {border-top:1px solid #33444a}
+#guide .guide-tips h2 {font-size:clamp(19px,2.1vw,24px);line-height:1.4;color:#fff0ce;margin:0;outline:none}
+#guide .guide-tips p {margin:10px 0 0;color:#bfd2d4;line-height:1.7;text-wrap:pretty}
+#guide .guide-tips strong {color:#f5cf83;font-weight:600}
+#guide .guide-tips kbd {font:600 14px/1.5 Consolas,monospace;color:#a2f6ed;padding:1px 6px;background:#0e303a;border:1px solid #377379;border-radius:3px}
+#guide .guide-tips dl {display:grid;grid-template-columns:auto 1fr;gap:3px 16px;margin:8px 0 0;border-left:2px solid #a6884c;padding-left:12px}
+#guide .guide-tips dt {color:var(--libMute)}
+#guide .guide-tips dd {margin:0;color:#a5e372;font-weight:600}
+#guide .guide-tips dd:last-child {color:#ff9286}
+#guide[data-mode=tips] .guide-actions {margin:0 auto clamp(14px,3vh,26px)}
+#guide [data-zoom] {
+  padding:0;position:relative;cursor:zoom-in;min-width:0;display:block;
+  border:1px solid #826b40;background:#061721;box-shadow:0 9px 20px #0004;
+}
+#guide [data-zoom] img {display:block;width:100%}
+#guide [data-zoom]:hover {border-color:var(--libCyan)}
+#guide [data-zoom]::after {
+  content:"点击放大";position:absolute;bottom:6px;left:50%;transform:translateX(-50%);
+  color:#b1dada;font:12px/1.7 "Microsoft YaHei UI",sans-serif;background:#061721ed;
+  border:1px solid #416069;padding:0 8px;white-space:nowrap;
+}
+#guide .guide-tips article:first-child [data-zoom]::after {left:29%}
+#guide .guide-zoom {width:min(1004px,94vw);padding:0;background:#04141e;color:var(--libWhite);border:1px solid #bd9957}
+#guide .guide-zoom::backdrop {background:#000b}
+#guide .guide-zoom header {display:flex;align-items:center;justify-content:space-between;padding:9px 14px}
+#guide [data-collapse] {font:inherit;cursor:pointer;background:#0c2631;color:var(--libGold);border:1px solid #967948;padding:3px 14px}
+#guide .guide-zoom div {overflow:auto;max-height:calc(90vh - 58px)}
+#guide .guide-zoom img {display:block;width:100%;min-width:760px}
+#guide :is([data-zoom],[data-collapse],.guide-actions button):focus-visible {outline:2px solid var(--libCyan);outline-offset:2px}
+@media (max-width:840px) {
+  #guide .guide-tips article {grid-template-columns:minmax(0,1fr) 40%}
+  #guide .guide-tips p {font-size:14px;margin-top:7px}
+}
+@media (max-width:700px) {
+  #guide .guide-tips article {grid-template-columns:minmax(0,1fr);gap:14px}
+  #guide .guide-tips article > div {grid-row:1}
+  #guide .guide-steps li {gap:3px;font-size:12px}
+}
+@media (max-height:690px) and (min-width:701px) {
+  #guide .guide-tips article {padding-block:12px}
+  #guide .guide-tips p {font-size:14px;line-height:1.55;margin-top:6px}
+  #guide .guide-tips [data-zoom] {width:min(100%,80vh);justify-self:center}
 }

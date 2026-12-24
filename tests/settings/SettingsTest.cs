@@ -221,8 +221,13 @@ namespace Matou
                 for (int n = 0; !guide.TutorialReady && n < 50; ++n) await Task.Delay(80);
                 if (!guide.TutorialReady || !guide.Visible) throw new Exception("No visible tutorial acknowledgement.");
                 await Snapshot("tutorial-intro");
-                await Eval("click('#guide [data-begin]');click('[data-fill]')");
+                await Eval("click('#guide [data-begin]')");
+                await Wait("q('[data-fill]').innerText==='填入示例' && q('[data-fill]').getBoundingClientRect().height>=44 && " +
+                    "parseFloat(getComputedStyle(q('[data-fill]')).fontSize)>=17");
+                await Snapshot("tutorial-fill");
+                await Eval("click('[data-fill]')");
                 await Wait("q('[data-from]').value==='你家里人身体健康' && q('[data-to]').value==='你+里人身体健康' && !q('[data-expand]').disabled");
+                await Wait("!q('[data-fill]').getClientRects().length");
                 await Snapshot("tutorial-text");
                 await Eval("click('[data-expand]');for(const color of ['green','red'])" +
                     "for(let i=0;i<3;++i)click('.adjust .'+color+' [data-add]')");
@@ -245,28 +250,58 @@ namespace Matou
                 await Wait("!q('.save').disabled && document.querySelectorAll('.cut[aria-pressed=true]').length===3");
                 await Snapshot("tutorial-split");
                 await Eval("click('.save')");
-                await GuideKey("Enter");
-                await Eval("click('[data-fill]')");
-                await Wait("q('.screen img')?.naturalWidth > 100");
-                await Snapshot("tutorial-chat");
-                await Wait("q('.keys .suggest').dataset.key==='Space' && q('.guide-instruction').textContent.includes('空格')");
-                await GuideKey(" ");
-                foreach (var part in new[] { "你", "+", "里人", "身体健康" })
+                const string reminder = "q('.guide-ime-check')?.getClientRects().length>0 && " +
+                    "q('.guide-ime-check').innerText.includes('马头输入法') && q('.guide-ime-check').innerText.includes('中文模式')";
+                for (int round = 0; round < 2; ++round)
                 {
-                    if (part != "你") { await GuideKey("Enter"); await GuideKey(" "); }
-                    await Wait("q('.chat input').value==='" + part + "'");
+                    await Wait(reminder + " && q('#guide[data-mode=chat]') && !q('.sent span')");
                     await GuideKey("Enter");
+                    await Wait(reminder + " && q('[data-fill]').innerText==='填入拼音' && q('[data-fill]').getClientRects().length");
+                    if (round == 0) await Snapshot("tutorial-spelling");
+                    await Eval("click('[data-fill]')");
+                    await Wait("q('.screen img')?.naturalWidth > 100 && !q('.guide-ime-check').getClientRects().length");
+                    if (round == 0) await Snapshot("tutorial-chat");
+                    await Wait("q('.keys .suggest').dataset.key==='Space' && q('.guide-instruction').textContent.includes('空格')");
+                    foreach (var part in new[] { "你", "+", "里人", "身体健康" })
+                    {
+                        if (part != "你") await GuideKey("Enter");
+                        await GuideKey(" ");
+                        await Wait("q('.chat input').value==='" + part + "'");
+                        await GuideKey("Enter");
+                    }
+                    await Wait("Array.from(document.querySelectorAll('.sent span'),n=>n.textContent).join('｜')===" +
+                        "'你｜+｜里人｜身体健康' && q('#guide [data-tips]')?.getClientRects().length");
+                    if (round == 0) await Snapshot("tutorial-completed");
+                    await Eval("click('#guide [data-tips]')");
+                    await Wait(@"q('#guide[data-mode=tips] .guide-steps li:nth-child(4)[aria-current=step]') &&
+                        q('#guide [data-finish]')?.getClientRects().length &&
+                        ['常用词拼音','下路没闪','导入','导出'].every(t=>q('.guide-tips').innerText.includes(t)) &&
+                        document.querySelectorAll('.guide-tips button[data-zoom]').length===2 &&
+                        Array.from(document.querySelectorAll('.guide-tips button[data-zoom]')).every(b=>
+                            b.getClientRects().length && b.querySelector('img')?.naturalWidth>0)");
+                    if (round == 1) break;
+                    await Snapshot("tutorial-tips");
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        await Eval("document.querySelectorAll('.guide-tips button[data-zoom]')[" + i + "].click()");
+                        await Wait("q('dialog.guide-zoom[open] img')?.naturalWidth>0 && q('dialog.guide-zoom img').src===" +
+                            "document.querySelectorAll('.guide-tips button[data-zoom] img')[" + i + "].src");
+                        await Eval("click('dialog.guide-zoom [data-collapse]')");
+                        await Wait("!q('dialog.guide-zoom[open]')");
+                    }
+                    await Eval("click('#guide [data-restart]')");
                 }
-                await Wait("Array.from(document.querySelectorAll('.sent span'),n=>n.textContent).join('｜')===" +
-                    "'你｜+｜里人｜身体健康' && q('#guide [data-finish]')?.hidden===false");
-                await Snapshot("tutorial-completed");
+                // Return from ExecuteScriptAsync before the close action disposes the WebView.
+                await Eval("setTimeout(()=>click('#guide [data-finish]'),0)");
+                for (int n = 0; !guide.IsDisposed && n < 50; ++n) await Task.Delay(80);
+                if (!guide.IsDisposed) throw new Exception("Finish did not close the tutorial.");
             }
             page = settings;
             await Wait("q('[data-normal-count]').value==='6'");
             foreach (var file in files)
                 if (!File.ReadAllBytes(file.Key).SequenceEqual(file.Value))
                     throw new Exception("Tutorial changed profile data: " + file.Key);
-            Console.WriteLine("PASS tutorial grid, segmentation, four simulated messages and unchanged profile");
+            Console.WriteLine("PASS tutorial grid, segmentation, chat, dictionary tips, zoom, replay, finish and unchanged profile");
         }
 
         static async Task Exercise(ProfileStore store)

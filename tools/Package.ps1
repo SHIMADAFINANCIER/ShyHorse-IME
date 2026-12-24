@@ -22,7 +22,7 @@ try {
         'docs/candidates.md','docs/third-party.md','docs/images/shyhorse.gif','docs/images/candidates.gif',
         'docs/images/custom-dictionary.gif',
         'assets/App.manifest','assets/候选窗预览.png','assets/ShyHorse.png','assets/ShyHorseNod.png','assets/ShyHorseLaugh.png',
-        'assets/TutorialMenu.png','assets/Alipay.jpg','assets/WeChat.jpg',
+        'assets/TutorialMenu.png','assets/TutorialLibrary.png','assets/TutorialPinyin.png','assets/Alipay.jpg','assets/WeChat.jpg',
         'installer/Install-Mafu.ps1','installer/Common.ps1','installer/Get-WeaselInstaller.ps1',
         'installer/Get-MafuVersion.ps1','installer/Register-Mafu.ps1','installer/Remove-Mafu.ps1',
         'lexicon/pinyin/拼音对照表.tsv','lexicon/pinyin/首字母.tsv','lexicon/recommended.tsv',

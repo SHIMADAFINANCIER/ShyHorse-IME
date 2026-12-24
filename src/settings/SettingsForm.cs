@@ -17,6 +17,8 @@ namespace Matou
         const string Address = "https://matou.invalid/settings";
         const string LogoAddress = "https://matou.invalid/assets/ShyHorse.png";
         const string MenuAddress = "https://matou.invalid/menu.png";
+        const string LibraryAddress = "https://matou.invalid/tutorial-library.png";
+        const string PinyinAddress = "https://matou.invalid/tutorial-pinyin.png";
         const string LaughAddress = "https://matou.invalid/laugh.png";
         const string SupportHorseAddress = "https://matou.invalid/shyhorse.gif";
         const string AlipayAddress = "https://matou.invalid/alipay.jpg";
@@ -125,6 +127,8 @@ namespace Matou
                     {
                         if (args.Request.Uri == LogoAddress) image = logo;
                         else if (tutorial && args.Request.Uri == MenuAddress) image = Resource("TutorialMenu.png");
+                        else if (tutorial && args.Request.Uri == LibraryAddress) image = Resource("TutorialLibrary.png");
+                        else if (tutorial && args.Request.Uri == PinyinAddress) image = Resource("TutorialPinyin.png");
                         else if (tutorial && args.Request.Uri == LaughAddress) image = Resource("ShyHorseLaugh.png");
                         else if (!tutorial && args.Request.Uri == SupportHorseAddress)
                         {

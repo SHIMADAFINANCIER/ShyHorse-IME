@@ -469,6 +469,23 @@ internal static class RimeTest
         const string rows = "T\t你好\tnihao\nW\t你好\t您好\t您\t好\nW\t你好\t问好\n" +
                             "T\t再见\tzaijian\nW\t再见\t回头见\n";
         RimeSetProperty(id, "client_app", "League of Legends.exe");
+        // Tutorial: a single letter offers the saved phrase. Enter stays with the chat.
+        foreach (bool rewrite in new[] { false, true })
+        {
+            File.WriteAllText(path, "MATOU1\nT\t下路没闪\ta\n" +
+                (rewrite ? "W\t下路没闪\t下路没有闪现\n" : ""), utf8);
+            Spell(id, "a");
+            var menu = MenuTexts(id, false);
+            Require(menu.Length > 0 && menu[0] == "下路没闪" &&
+                    (!rewrite || (menu.Length > 2 && menu[2] == "下路没有闪现")), "Wrong tutorial alias order.");
+            SegmentKey(id, '1', "下路没闪");
+            SegmentKey(id, Return);
+            Spell(id, "a");
+            SegmentKey(id, ' ', rewrite ? "下路没有闪现" : "下路没闪");
+            SegmentKey(id, Return);
+        }
+        Console.WriteLine("PASS single-letter tutorial alias, optional rewrite and manual send");
+
         File.WriteAllText(path, "MATOU1\nA\t1\n" + rows, utf8);
         Spell(id, "zaijian");
         SegmentKey(id, ' ', "回头见"); // One piece needs neither a queue nor a confirmation.
