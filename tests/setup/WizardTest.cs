@@ -279,6 +279,7 @@ internal static class WizardTest
                 var erase = Find<CheckBox>(form, "同时删除个人词库和设置");
                 var host = Find<CheckBox>(form, "同时卸载小狼毫");
                 Require(!erase.Checked && !host.Checked && host.Enabled, "removal must be opt-in");
+                Require(erase.AccessibleDescription.Contains("保留普通拼音学习记录"), "missing learning data notice");
                 erase.Checked = true;
                 Require(form.Choices.Erase && !form.Choices.RemoveHost, "unrelated uninstall option changed");
                 host.Checked = true;

@@ -47,5 +47,12 @@ Push-Location $work
 try {
     & $runner $shared $user $schema $Index @Pinyin
     if ($LASTEXITCODE -ne 0) { throw "RimeTest exited with code $LASTEXITCODE." }
+    if ($SingleOnly) {
+        # Replace the five scheme files in this disposable user directory,
+        # then let a fresh Rime process rebuild and reopen its learning data.
+        & (Join-Path $root 'tools\ExportRime.ps1') -Destination $user
+        & $runner $shared $user $schema --verify-learning
+        if ($LASTEXITCODE -ne 0) { throw "Pinyin redeployment test exited with code $LASTEXITCODE." }
+    }
 }
 finally { Pop-Location }

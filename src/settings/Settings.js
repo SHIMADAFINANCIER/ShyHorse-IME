@@ -363,7 +363,7 @@
 
   function groupForm(rename) {
     const form = div('lib-form');
-    const [l, name] = field('词库名称', rename ? groupName(gid) : '', '输入名称');
+    const [l, name] = field(rename ? '重命名词库' : '词库名称', rename ? groupName(gid) : '', '输入名称');
     name.maxLength = 16;
     const warning = div('char-alert');
     warning.setAttribute('role', 'alert');
@@ -527,10 +527,15 @@
         groupEdit = rename;
         meta = false;
         render();
-        left.querySelector('input').focus();
+        const name = left.querySelector('input');
+        name.focus();
+        if (rename) name.select();
       });
     }
-    left.append(btn('＋ 新建词库', () => start(false), 'create-group'));
+    const rename = btn('重命名词库', () => start(true), 'rename-group');
+    rename.disabled = !gid;
+    rename.title = gid ? '重命名「' + groupName(gid) + '」' : '请先选择一个具体词库';
+    left.append(btn('＋ 新建词库', () => start(false), 'create-group'), rename);
     const share = div('library-share');
     const read = btn('导入', () => shareLibrary(false), 'import-library', '从剪贴板导入词库');
     const copy = btn('导出', () => shareLibrary(true), 'export-library', '将词库导出到剪贴板');
@@ -542,7 +547,7 @@
       const a = div('group-actions');
       const id = gid;
       const note = groupList.length > 1 ? '' : '删除后将新建空的「我的词库」。';
-      a.append(btn('改名', () => start(true)), deleteButton('删除库',
+      a.append(deleteButton('删除库',
         '删除「' + groupName(id) + '」及其中 ' + groupRows(id).length + ' 个原词和对应替写。' + note, () => {
           const old = { groups: groupList, records };
           const remaining = groupList.filter(g => g.id !== id);
@@ -708,7 +713,7 @@
         b.disabled = i + d < 0 || i + d >= r.items.length;
         arr.append(b);
       }
-      const edit = btn('编辑', () => leave(() => launch(r, o, false)), '', '编辑' + o.text);
+      const edit = btn('编辑与分段', () => leave(() => launch(r, o, false)), 'edit-segments', '编辑与分段「' + o.text + '」');
       const trial = btn('试打', () => leave(() => launch(r, o, true)), '', '试打' + o.text);
       actions.append(edit, trial, deleteButton('删除', '只删除「' + o.text + '」和它的分段，保留原词「' + r.word + '」。',
         () => removeResult(r, o), '删除' + o.text));
@@ -722,7 +727,12 @@
   }
 
   function metaForm(r) {
-    const f = div('lib-form'), [word, w] = field('原词', r.word), [py, p] = field('常用词拼音（选填）', r.py, '输入完整拼音'), [prot, ch] = toggle('保护原词，暂不参与替写', r.protected);
+    const f = div('lib-form'), [word, w] = field('原词', r.word), [py, p] = field('常用词拼音（选填）', r.py, '输入完整拼音'), [prot, ch] = toggle('设为保护词', r.protected);
+    const protection = div('protect-option');
+    const help = find('#new-protect-help').cloneNode(true);
+    help.id = 'edit-protect-help';
+    ch.setAttribute('aria-describedby', help.id);
+    protection.append(prot, help);
     const warning = div('char-alert');
     warning.setAttribute('role', 'alert');
     const checkWord = () => {
@@ -759,7 +769,7 @@
       });
     }, 'gold-btn'));
     p.maxLength = 64;
-    f.append(mk('h3', '', '编辑原词'), word, warning, py, prot, tools);
+    f.append(mk('h3', '', '编辑原词'), word, warning, py, protection, tools);
     right.append(f);
     f.oninput = () => {
       checkWord();
@@ -1092,6 +1102,10 @@
   many('[data-page]').forEach(b => b.onclick = () => leave(() => {
     switchPage(b.dataset.page);
   }));
+  // 致谢只覆盖当前页面，不触发切页时的保存或放弃提示。
+  const credits = find('#credits');
+  find('[aria-controls="credits"]').onclick = () => credits.showModal();
+  credits.querySelector('button').onclick = () => credits.close();
   const mq = new ResizeObserver(() => {
     const v = shell.clientWidth <= 610;
     if (v !== tiny) {
@@ -1976,7 +1990,7 @@
 
     function storeEntry() {
       if (tutorial) {
-        if (!save.disabled && !editing) tutorial.practice();
+        if (!save.disabled && !editing) tutorial.savedEntry();
         return;
       }
       const { r, o } = context;

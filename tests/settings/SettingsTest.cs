@@ -134,6 +134,33 @@ namespace Matou
             finally { page = originalPage; }
         }
 
+        static async Task ExerciseRename(ProfileStore store, string folder)
+        {
+            string original = store.Load();
+            await Wait("q('.rename-group')?.innerText==='重命名词库' && !q('.rename-group').disabled");
+            await Snapshot("library-actions");
+            await Eval("click('.rename-group')");
+            await Wait("q('.lib-groups .lib-form input')?.value==='推荐词库' && " +
+                "q('.lib-groups input').selectionStart===0 && q('.lib-groups input').selectionEnd===4");
+            await Snapshot("library-rename");
+            const string submit = "set('.lib-groups .lib-form input','{0}');click('.lib-groups .lib-form .gold-btn')";
+            foreach (string name in new[] { "   ", "我的词库", "全部词库" })
+            {
+                await Eval(string.Format(submit, name));
+                await Wait("q('.lib-groups .lib-form input') && q('.lib-notice').innerText.includes('不重复') && !q('#shy-dict-studio').inert");
+                if (store.Load() != original) throw new Exception("Accepted invalid library name: " + name);
+            }
+            await Eval(string.Format(submit, "对局常用语"));
+            await Wait("q('.lib-groups [aria-label=对局常用语]')?.getAttribute('aria-pressed')==='true' && " +
+                "q('.vrow .word')?.textContent==='你│+│里人│身体健康' && !q('#shy-dict-studio').inert");
+            if (new ProfileStore(folder).Load() != original.Replace("推荐词库", "对局常用语"))
+                throw new Exception("Renaming changed more than the library name or failed to persist.");
+            await ArmDelete(".group-actions .discard");
+            await GuideKey("Escape");
+            await Wait("!q('.confirm-delete') && q('.lib-groups [aria-label=对局常用语]')");
+            Console.WriteLine("PASS library rename validation, reload, content preservation and cancelled deletion");
+        }
+
         static async Task ExerciseDeletion()
         {
             // Work on a second copy of the two-library fixture. Its saves and
@@ -199,6 +226,7 @@ namespace Matou
                         throw new Exception("Undo did not restore the dictionary: " + selector);
                 }
                 Console.WriteLine("PASS same-button deletion, cancellation, timeout, delete scopes and undo");
+                await ExerciseRename(store, folder);
             }
             finally { page = settings; }
         }
@@ -222,6 +250,10 @@ namespace Matou
                 if (!guide.TutorialReady || !guide.Visible) throw new Exception("No visible tutorial acknowledgement.");
                 await Snapshot("tutorial-intro");
                 await Eval("click('#guide [data-begin]')");
+                await Wait("q('#guide[data-mode=add] [data-tour-add]')?.getClientRects().length && " +
+                    "q('[data-new-view] img').naturalWidth===1004 && q('.lib-editor').hidden");
+                await Snapshot("tutorial-library-new");
+                await Eval("click('[data-tour-add]')");
                 await Wait("q('[data-fill]').innerText==='填入示例' && q('[data-fill]').getBoundingClientRect().height>=44 && " +
                     "parseFloat(getComputedStyle(q('[data-fill]')).fontSize)>=17");
                 await Snapshot("tutorial-fill");
@@ -250,6 +282,17 @@ namespace Matou
                 await Wait("!q('.save').disabled && document.querySelectorAll('.cut[aria-pressed=true]').length===3");
                 await Snapshot("tutorial-split");
                 await Eval("click('.save')");
+                await Wait("q('#guide[data-mode=edit] [data-tour-edit]')?.getClientRects().length && " +
+                    "q('[data-edit-view] img').naturalWidth===1004 && q('.lib-editor').hidden");
+                await Snapshot("tutorial-library-edit");
+                await Eval("click('[data-tour-edit]')");
+                await Wait("q('#guide[data-mode=review] [data-go-chat]')?.getClientRects().length && " +
+                    "q('.lib-editor').inert && q('.cuts').getClientRects().length && " +
+                    "document.querySelectorAll('.cut[aria-pressed=true]').length===3 && " +
+                    "Array.from(document.querySelectorAll('.cell .target'), el=>el.textContent).join('｜')===" +
+                    "'你｜你｜家｜+｜里人｜里人｜身体健康｜身体健康'");
+                await Snapshot("tutorial-library-review");
+                await Eval("click('[data-go-chat]')");
                 const string reminder = "q('.guide-ime-check')?.getClientRects().length>0 && " +
                     "q('.guide-ime-check').innerText.includes('马头输入法') && q('.guide-ime-check').innerText.includes('中文模式')";
                 for (int round = 0; round < 2; ++round)
@@ -304,15 +347,29 @@ namespace Matou
             Console.WriteLine("PASS tutorial grid, segmentation, chat, dictionary tips, zoom, replay, finish and unchanged profile");
         }
 
+        static async Task CheckProtectionHint(string selector, string screenshot)
+        {
+            await Wait("(()=>{const box=q('" + selector + "'), help=document.getElementById(box?.getAttribute('aria-describedby'));" +
+                "return box?.getClientRects().length && help?.matches('.protect-help') && " +
+                "help.getClientRects().length && help.innerText.includes('保留原文') && help.innerText.includes('所有词库')})()");
+            await Snapshot(screenshot);
+        }
+
         static async Task Exercise(ProfileStore store)
         {
             await Wait("q('.lib-detail h3') && !q('#shy-dict-studio').inert");
             await Eval("window.logoCheck=new Image();logoCheck.src=getComputedStyle(q('.lib-name span')).backgroundImage.slice(5,-2)");
             await Wait("window.logoCheck?.naturalWidth===1254");
             await Wait("q('.lib-detail h3').innerText==='你家里人身体健康' && q('.vrow .word').textContent==='你│+│里人│身体健康'");
+            await Wait("q('.rename-group')?.disabled");
             await Snapshot("home");
+            await Eval("click('.lib-detail .lib-inline button')");
+            await CheckProtectionHint(".lib-detail .lib-form input[type=checkbox]", "protect-original");
+            await Eval("click('.lib-detail .lib-form .lib-inline button')");
+            await Wait("q('.vrow .lib-actions button')?.innerText==='编辑与分段'");
             await Eval("click('.vrow .lib-actions button')");
-            await Wait("q('[data-enable]').checked && q('.pieces').children.length===4");
+            await Wait("q('[data-enable]').checked && q('.pieces').children.length===4 && " +
+                "q('.cuts').getClientRects().length && document.querySelectorAll('.cut[aria-pressed=true]').length===3");
             await Wait("q('.screen img')?.naturalHeight>290 && q('.keys .suggest small').textContent==='填入首段'");
             await Eval("click('[data-key=\"1\"]')");
             await Wait("q('.chat input').value==='你家里人身体健康'");
@@ -334,7 +391,9 @@ namespace Matou
             await Eval("click('.back-home')");
             await Wait("q('.lib-editor').hidden");
             Console.WriteLine("PASS default preview and four manually sent trial messages");
-            await Eval("click('.new-word');set('[data-from]','ABCD');set('[data-to]','④⚡🐉')");
+            await Eval("click('.new-word')");
+            await CheckProtectionHint("[data-protected]", "protect-new");
+            await Eval("set('[data-from]','ABCD');set('[data-to]','④⚡🐉')");
             await Wait("q('.save').disabled && q('.entry-issue').innerText.includes('□')");
             await Eval("set('[data-to]','XYZM');click('[data-expand]');click('[data-key=Space]')");
             await Wait("q('.chat input').value==='XYZM' && q('.sent').hidden");
@@ -375,6 +434,20 @@ namespace Matou
             await Wait("q('[data-auto-segment]').checked && q('.lib-other .gold-btn').disabled");
             await Eval("click('[data-auto-segment]')");
             await Wait("!q('.lib-other .gold-btn').disabled && q('.lib-notice').textContent.includes('未保存')");
+            int beforeCredits = saves;
+            await Eval("click('[aria-controls=credits]')");
+            await Wait(@"q('#credits:modal') && q('[aria-controls=credits]').textContent==='特别鸣谢' &&
+                q('#credits-title').innerText==='特别鸣谢' && q('#credits-title + small')?.innerText==='测试及默认词库配置' &&
+                q('#credits strong').innerText==='蚂蟥' && q('#credits .credits-account span').innerText==='5748473' &&
+                q('#credits p').innerText==='谢谢你对保护家人做出的贡献' &&
+                q('[aria-controls=credits]').nextElementSibling===q('[data-page=support]')");
+            await Snapshot("credits");
+            await Eval("click('#credits button')");
+            await Wait(@"!q('#credits').open && q('[data-page=general]').getAttribute('aria-pressed')==='true' &&
+                !q('[data-auto-segment]').checked && !q('.lib-other .gold-btn').disabled &&
+                q('.lib-notice').textContent.includes('未保存')");
+            if (saves != beforeCredits) throw new Exception("Credits dialog saved a draft");
+            Console.WriteLine("PASS credits modal, Bilibili UID and unchanged settings draft");
             await Eval("click('.lib-other .gold-btn')");
             await Wait("!q('#shy-dict-studio').inert && q('.lib-other .gold-btn').disabled && !q('[data-auto-segment]').checked");
             var runtime = Path.Combine(Root,"matou-user.tsv");

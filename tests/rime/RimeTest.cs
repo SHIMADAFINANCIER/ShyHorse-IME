@@ -748,8 +748,50 @@ internal static class RimeTest
             SegmentKey(id, Escape);
         }
         Console.WriteLine("PASS single recommendation: ProfileStore -> TSV -> Rime, paging and deduplication");
+#if SINGLE_ONLY
+        CheckPinyinLearning(id, path);
+#endif
 #endif
     }
+#if SINGLE_ONLY
+    private static void CheckPinyinLearning(IntPtr id, string path)
+    {
+        const string game = "League of Legends.exe";
+        RimeSetProperty(id, "client_app", game);
+        Spell(id, "daji");
+        var original = MenuTexts(id, false);
+        Require(original[0] != "大忌" && original.Contains("大忌"), "Need an unlearned homophone");
+        SegmentKey(id, '1' + Array.IndexOf(original, "大忌"), "大忌");
+        foreach (string client in new[] { game, "notepad.exe", "other.exe" })
+        {
+            RimeSetProperty(id, "client_app", client);
+            Spell(id, "daji");
+            Require(MenuTexts(id, false)[0] == "大忌", "Pinyin promotion failed in " + client);
+            SegmentKey(id, ' ', "大忌");
+        }
+        // Pin a different first candidate and use the second rewrite repeatedly.
+        // Removing the manual rules should reveal the same learned homophone.
+        byte[] snapshot = File.ReadAllBytes(path);
+        try
+        {
+            File.WriteAllText(path, "MATOU1\nT\t大吉\tdaji\nW\t大吉\t大计\nW\t大吉\t打击\n", new UTF8Encoding(false));
+            RimeSetProperty(id, "client_app", game);
+            for (int i = 0; i < 4; ++i)
+            {
+                Spell(id, "daji");
+                var names = MenuTexts(id, false, 2, 2);
+                Require(names[0] == "大吉" && names[2] == "大计" && names[3] == "打击", "Manual priority changed");
+                if (i == 0) SegmentKey(id, '1', "大吉");
+                else SegmentKey(id, '4', "打击");
+            }
+        }
+        finally { File.WriteAllBytes(path, snapshot); }
+        Spell(id, "daji");
+        Require(MenuTexts(id, false)[0] == "大忌", "Manual terms or rewrites overrode learned pinyin");
+        SegmentKey(id, Escape);
+        Console.WriteLine("PASS ordinary pinyin promotion across clients and stable manual terms/rewrites");
+    }
+#endif
     static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
@@ -776,6 +818,18 @@ internal static class RimeTest
             string current = Encoding.UTF8.GetString(schema).TrimEnd('\0');
             Require(current == args[2], "Wrong schema: " + current);
             Console.WriteLine("Schema: " + current);
+#if SINGLE_ONLY
+            if (args[3] == "--verify-learning")
+            {
+                Require(Directory.Exists(Path.Combine(args[1], "mafu_pinyin.userdb")), "Missing private pinyin database");
+                RimeSetProperty(id, "client_app", "League of Legends.exe");
+                Spell(id, "daji");
+                Require(MenuTexts(id, false)[0] == "大忌", "Pinyin learning lost after redeployment");
+                SegmentKey(id, Escape);
+                Console.WriteLine("PASS private pinyin history after schema redeployment and engine restart");
+                return 0;
+            }
+#endif
             if (current == "mafu")
             {
                 CheckLiterals(id);

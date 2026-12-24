@@ -109,6 +109,14 @@ internal static class RimeFilesTest
         string dict = Mock("Dict");
         Directory.CreateDirectory(Path.Combine(dict,"custom.userdb"));
         Require(!RimeFiles.CanRemoveHost(dict,out why), "detect dictionary");
+        string learned = Mock("Pinyin");
+        string db = Path.Combine(learned, "mafu_pinyin.userdb");
+        Directory.CreateDirectory(db);
+        Write(db, "CURRENT", "MANIFEST-000001");
+        Require(!RimeFiles.CanRemoveHost(learned,out why), "preserve Weasel with pinyin learning data");
+        RimeFiles.RemoveProfile(learned,false,null);
+        Require(File.ReadAllText(Path.Combine(db, "CURRENT")) == "MANIFEST-000001" &&
+                !File.Exists(Path.Combine(learned, "mafu.schema.yaml")), "keep pinyin history when removing schema");
         string forged = Mock("Bad");
         File.WriteAllText(Path.Combine(forged,Stamp),File.ReadAllText(Path.Combine(forged,Stamp)).Replace("mafu_phrase.txt","../foreign.txt"));
         RimeFiles.RemoveProfile(forged,true,null);

@@ -136,6 +136,44 @@
   #guide[data-mode=text] [data-fill]::after {animation:guide-point 1s ease-in-out 3}
 }
 @keyframes guide-point {50% {translate:var(--nudge,6px) 0}}
+
+/* The clickable areas follow the buttons in the 1004 × 427 library captures. */
+#guide .guide-library {
+  width:min(94%,1004px);margin:12px auto 30px;box-shadow:0 12px 28px #0005;
+  outline:1px solid #876f43;
+}
+#guide .guide-shot {position:relative;container-type:inline-size}
+#guide .guide-shot img {display:block;width:100%;pointer-events:none;user-select:none}
+#guide .guide-shot button {
+  position:absolute;padding:0;border:0;cursor:pointer;
+  min-height:32px;min-width:88px;color:#211708;white-space:nowrap;
+  font:700 clamp(13px,1.45cqw,15px)/1.2 "Microsoft YaHei UI",sans-serif;
+  background:linear-gradient(#ffe4a2,#e9b657);outline:2px solid #ffd983;
+  box-shadow:0 0 18px #e8b24860;
+}
+#guide .guide-shot [data-tour-add] {right:1.8%;top:22.05%;width:10.6%;height:8.5%;transform:translateY(-50%)}
+#guide .guide-shot [data-tour-edit] {left:81.1%;top:77.45%;width:8%;height:7.5%;min-width:76px;transform:translate(-50%,-50%)}
+#guide .guide-shot [data-tour-empty] {
+  left:47.3%;top:55.5%;transform:translate(-50%,-50%);width:10.6%;height:8.5%;
+  min-width:56px;min-height:24px;background:transparent;box-shadow:none;outline:none;
+}
+#guide .guide-shot button:hover {box-shadow:0 0 18px #ffc356b0;outline:2px solid #ffdc83}
+#guide .guide-shot button:focus-visible,#guide [data-go-chat]:focus-visible {outline:2px solid var(--libCyan);outline-offset:3px}
+#guide .guide-shot :is([data-tour-add],[data-tour-edit])::after {
+  content:"";position:absolute;left:50%;width:clamp(20px,4cqw,38px);aspect-ratio:1;
+  clip-path:polygon(50% 0,96% 44%,74% 44%,60% 30%,60% 100%,40% 100%,40% 30%,26% 44%,4% 44%);
+  background:#ff625b;pointer-events:none;
+}
+#guide .guide-shot [data-tour-add]::after {top:calc(100% + 10px);transform:translateX(-50%)}
+#guide .guide-shot [data-tour-edit]::after {bottom:calc(100% + 10px);transform:translateX(-50%) rotate(180deg)}
+#guide[data-mode=review] #studio-pair .mp :is(.arena,.notice,.adjust,.ops,.remove,footer) {display:none}
+#guide[data-mode=review] #studio-pair .mp .board {margin-top:16px;grid-template-columns:1fr}
+#guide[data-mode=review] #studio-pair .mp .cuts {border-color:#59cdc4;background:#09242f}
+#guide [data-go-chat] {
+  cursor:pointer;align-self:center;padding:10px 22px;margin:0 0 24px;font:inherit;
+  background:#103c45;color:#9cf6ef;border:1px solid #52c7c0;
+}
+#guide [data-go-chat]:hover {background:#13515a;color:white}
 #guide .guide-ime-check {
   display:flex;align-items:center;justify-content:center;gap:12px;width:fit-content;
   margin:0 auto 18px;padding:10px 22px;border:1px solid #bd5750;background:#321e24;

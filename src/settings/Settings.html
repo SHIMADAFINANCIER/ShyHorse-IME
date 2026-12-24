@@ -13,8 +13,23 @@
   <header class="lib-head">
    <div class="lib-name"><span></span><h2>马头输入法 <b>/</b> 设置</h2></div>
    <nav aria-label="设置"><button type="button" data-page="library" aria-pressed="true">词库管理</button><button type="button" data-page="position">候选窗位置</button><button type="button" data-page="keys">快捷键</button><button type="button" data-page="general">综合</button></nav>
-   <button type="button" data-page="support" class="author-btn" aria-label="好活当赏"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21 3.9 13C-3 5.8 6-1 12 6.5 18-1 27 5.8 20.1 13Z"/></svg>好活当赏</button>
+   <div class="author-actions">
+    <button type="button" class="author-btn" aria-haspopup="dialog" aria-controls="credits"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3 6.6 7 .8-5.2 5 1.4 7-6.2-3.6-6.2 3.6 1.4-7-5.2-5 7-.8Z"/></svg>特别鸣谢</button>
+    <button type="button" data-page="support" class="author-btn" aria-label="好活当赏"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21 3.9 13C-3 5.8 6-1 12 6.5 18-1 27 5.8 20.1 13Z"/></svg>好活当赏</button>
+   </div>
   </header>
+  <dialog id="credits" aria-labelledby="credits-title" aria-describedby="credits-role credits-body">
+   <div class="credits-heading">
+    <h3 id="credits-title">特别鸣谢</h3>
+    <small id="credits-role">测试及默认词库配置</small>
+   </div>
+   <div id="credits-body">
+    <strong>蚂蟥</strong>
+    <div class="credits-account">B 站 UID <span>5748473</span></div>
+    <p>谢谢你对保护家人做出的贡献</p>
+   </div>
+   <button type="button" class="gold-btn" autofocus>关闭</button>
+  </dialog>
   <section class="lib-home">
    <div class="lib-toolbar">
     <input type="search" class="find" aria-label="搜索原词、拼音或替写" placeholder="搜索原词、拼音或替写结果" autocomplete="off">
@@ -40,7 +55,13 @@
     <label>原词<input type="text" data-from maxlength="48" placeholder="输入原词" autocomplete="off"></label>
     <label>替写结果<input type="text" data-to maxlength="48" placeholder="输入替写结果" autocomplete="off"></label>
    </div>
-   <div class="meta-extra"><label>常用词拼音<input type="text" data-py maxlength="64" placeholder="选填，输入完整拼音" autocomplete="off"></label><label><input type="checkbox" data-protected> 设为保护词</label></div>
+   <div class="meta-extra">
+    <label>常用词拼音<input type="text" data-py maxlength="64" placeholder="选填，输入完整拼音" autocomplete="off"></label>
+    <div class="protect-option">
+     <label><input type="checkbox" data-protected aria-describedby="new-protect-help"> 设为保护词</label>
+     <span class="protect-help" id="new-protect-help">保留原文，不做替写。对所有词库生效。</span>
+    </div>
+   </div>
    <div class="meta-bottom"><small></small><button type="button" data-expand>配对、分段与试打 ↓</button></div>
   </div>
   <div class="entry-issue" role="status" aria-live="polite" hidden></div>
@@ -153,14 +174,25 @@
    <div class="guide-example" hidden><span>你家里人身体健康</span> → <span>你+里人身体健康</span></div>
    <p class="guide-note"></p>
  </div>
+ <div class="guide-library" hidden>
+   <div class="guide-shot" data-new-view hidden>
+     <img src="https://matou.invalid/tutorial-new.png" alt="词库管理练习图，左侧可新建词库，右上角可新增词条" draggable="false">
+     <button type="button" data-tour-add>＋ 新增词条</button>
+     <button type="button" data-tour-empty aria-label="在空词库中新增词条"></button>
+   </div>
+   <div class="guide-shot" data-edit-view hidden>
+     <img src="https://matou.invalid/tutorial-library.png" alt="已选中你家里人身体健康，替写结果右侧可以编辑与分段" draggable="false">
+     <button type="button" data-tour-edit>编辑与分段</button>
+   </div>
+ </div>
  <section class="guide-tips" hidden aria-label="词库技巧">
    <article>
      <button type="button" data-zoom aria-label="放大词库管理截图">
-       <img src="https://matou.invalid/tutorial-library.png" alt="词库管理页，左侧是新建、导入和导出，右侧是新增词条和编辑原词" draggable="false">
+       <img src="https://matou.invalid/tutorial-library.png" alt="词库管理页，左侧可新建、重命名、导入和导出词库，右侧可编辑与分段" draggable="false">
      </button>
      <div>
        <h2 tabindex="-1">管理和分享词库</h2>
-       <p>在<strong>词库管理</strong>左侧可以<strong>新建词库</strong>或给词库改名。选中词条，在右侧编辑原词和替写。</p>
+       <p>在左侧<strong>新建词库</strong>，或选中一个词库后点<strong>重命名词库</strong>。要调整分段，点替写旁的<strong>编辑与分段</strong>。</p>
        <p>选中词库，点<strong>导出</strong>即可复制分享。收到词库后，复制全文，点<strong>导入</strong>，预览后确认。</p>
      </div>
    </article>
@@ -184,6 +216,7 @@
    <header><strong id="guide-zoom-title"></strong><button type="button" data-collapse>关闭</button></header>
    <div><img alt=""></div>
  </dialog>
+ <button type="button" data-go-chat hidden>下一步 · 模拟对局 →</button>
  <div class="guide-actions" hidden>
    <button type="button" data-restart>再练一次</button>
    <button type="button" data-tips>下一步 · 词库技巧 →</button>

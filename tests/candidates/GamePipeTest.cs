@@ -150,23 +150,27 @@ internal static class GamePipeTest
             Monitor.PulseAll(Sync);
         }
     }
-    static string[] CheckMenu(string label)
+    static string[] CheckMenu(string label, string spelling = null)
     {
         int index;
         string[] expected = Native(out index);
-        WaitForMenu(label, index, expected);
+        WaitForMenu(label, index, expected, spelling);
         return expected;
     }
-    static void WaitForMenu(string label, int index, string[] expected)
+    static void WaitForMenu(string label, int index, string[] expected, string spelling = null)
     {
         var sw = Stopwatch.StartNew();
         lock (Sync)
         {
-            while (selected != index || rows == null || !rows.SequenceEqual(expected))
+            // Consecutive prefixes can have identical candidates. Wait for the
+            // requested spelling too before checking that page's metadata.
+            while (selected != index || rows == null || !rows.SequenceEqual(expected) ||
+                   (spelling != null && (page == null || page.Spelling != spelling)))
             {
                 Require(sw.ElapsedMilliseconds < 1400,
                     label + ": unexpected panel menu, wanted " + expected.Length +
-                    " rows / " + index + ", got " + (rows == null ? -1 : rows.Length) + " / " + selected);
+                    " rows / " + index + ", got " + (rows == null ? -1 : rows.Length) + " / " + selected +
+                    (spelling == null ? "" : ", wanted " + spelling + ", got " + (page == null ? "" : page.Spelling)));
                 Monitor.Wait(Sync, 30);
             }
         }
@@ -455,10 +459,9 @@ internal static class GamePipeTest
                     File.WriteAllText(file, "MATOU1\n" + pref + entry + "\n", new UTF8Encoding(false));
                 }
                 string[] menu = TypeFixture(raw, false);
-                CheckMenu("Configured ordinary quota " + mode);
+                CheckMenu("Configured ordinary quota " + mode, "ni jia li ren shen ti jian kang");
                 lock (Sync)
                 {
-                    Require(page.Spelling == "ni jia li ren shen ti jian kang", "Unexpected spelling: " + page.Spelling);
                     Require(menu.Length == 6 && menu[0] == source && menu.Distinct().Count() == 6,
                         "Missing normal fallback or unexpected duplicate");
                     for (int i = 0; i < menu.Length; ++i)

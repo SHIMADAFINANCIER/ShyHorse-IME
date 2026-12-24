@@ -171,6 +171,17 @@ local function mixed_menu(input, ctx, raw, lexicon)
       if not text or seen[text] or not cuts[n] then return end
       seen[text] = true
       count = count + 1
+      -- Keep the original Rime phrase behind the first full pinyin choice so
+      -- committing it still trains the user dictionary. Never wrap a rewrite,
+      -- a manual alias or a synthetic choice from a segmented draft.
+      if kind == 'mafu_whole' and history == '' and hint == '' then
+        local original = pool[1]
+        local t = original:get_genuine().type
+        if t == 'phrase' or t == 'user_phrase' or t == 'sentence' then
+          yield(ShadowCandidate(original, kind, text, '  ' .. label))
+          return
+        end
+      end
       local c = Candidate(kind, 0, cuts[n], text, '  ' .. label)
       c.preedit = history .. spaced(raw, cuts, n)
       yield(c)

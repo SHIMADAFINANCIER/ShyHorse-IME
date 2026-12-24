@@ -5,7 +5,8 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   const spelling = 'nijialirenshentijiankang';
   const guide = document.getElementById('tutorial-template').content.firstElementChild.cloneNode(true);
   shell.append(guide);
-  guide.querySelector('.guide-actions').before(shell.querySelector('.lib-editor'));
+  const editor = shell.querySelector('.lib-editor');
+  guide.querySelector('[data-go-chat]').before(editor);
   const q = s => guide.querySelector(s), all = s => Array.from(guide.querySelectorAll(s));
   const from = q('[data-from]'), to = q('[data-to]'), expand = q('[data-expand]');
   const follow = q('[data-follow]'), save = q('.save'), chat = q('.chat input');
@@ -18,13 +19,19 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   function step(mode) {
     if (guide.dataset.mode === mode) return;
     guide.dataset.mode = mode;
-    const index = {intro: 0, text: 1, grid: 1, chat: 2, tips: 3}[mode];
+    const index = {intro: 0, add: 1, text: 1, grid: 1, edit: 1, review: 1, chat: 2, tips: 3}[mode];
     all('.guide-steps li').forEach((li, i) => {
       li.classList.toggle('current', i === index);
       if (i === index) li.setAttribute('aria-current', 'step');
       else li.removeAttribute('aria-current');
     });
     task.hidden = mode === 'intro' || mode === 'tips';
+    q('.guide-library').hidden = mode !== 'add' && mode !== 'edit';
+    q('[data-new-view]').hidden = mode !== 'add';
+    q('[data-edit-view]').hidden = mode !== 'edit';
+    q('[data-go-chat]').hidden = mode !== 'review';
+    editor.hidden = !['text','grid','review','chat'].includes(mode);
+    editor.inert = mode === 'review';
     q('.guide-tips').hidden = mode !== 'tips';
     q('[data-tips]').hidden = mode === 'tips';
     q('[data-finish]').hidden = mode !== 'tips';
@@ -105,8 +112,19 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     const ready = parts.join('|') === example[1].join('|');
     save.disabled = !ready;
     focusTarget(ready ? save : follow);
-    instruct(ready ? '点击「保存」，去模拟对局试一试' : '点击「按红格切分」',
+    instruct(ready ? '点击「保存」，返回练习词库' : '点击「按红格切分」',
       ready ? '本次只保存到练习词库，关掉教程后自动清除。' : '每个红格里的文字会作为一段上屏。');
+  }
+
+  // Return to the library without saving anything to the user's profile.
+  // The editor retains the four pairs and cuts the learner just made.
+  function savedEntry() {
+    if (guide.dataset.mode !== 'grid') return;
+    clearTargets();
+    step('edit');
+    instruct('以后想修改分段，点哪里？',
+      '选中原词，在要修改的那条替写右侧，点击「编辑与分段」。');
+    q('[data-tour-edit]').focus({preventScroll:true});
   }
 
   // Before selection, use a local spelling buffer so the system IME never sends
@@ -115,7 +133,6 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   function practice() {
     clearTargets();
     step('chat');
-    q('.lib-editor').hidden = false;
     phase = 'start';
     expected = 'Enter';
     typed = '';
@@ -220,10 +237,21 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
       if (!e.repeat && k === expected) act(k);
     }
   }, true);
-  q('[data-begin]').onclick = start;
+  q('[data-begin]').onclick = () => {
+    step('add');
+    instruct('点击右上角的「＋ 新增词条」',
+      '已为你选好练习词库。平时也可以在左侧新建词库，再添加词条。');
+    q('[data-tour-add]').focus({preventScroll:true});
+  };
+  q('[data-tour-add]').onclick = q('[data-tour-empty]').onclick = start;
+  q('[data-tour-edit]').onclick = () => {
+    step('review');
+    instruct('这是你刚才保存的四段', '在设置里，点字间的圆点可拆分，点分隔线可合并。这里仅预览。');
+    q('[data-go-chat]').focus({preventScroll:true});
+  };
+  q('[data-go-chat]').onclick = practice;
   q('[data-tips]').onclick = () => {
     step('tips');
-    q('.lib-editor').hidden = true;
     q('.guide-tips h2').focus({preventScroll:true});
   };
   for (const button of all('[data-zoom]')) {
@@ -243,5 +271,5 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
   q('[data-restart]').onclick = q('[data-replay]').onclick = practice;
   step('intro');
   q('[data-begin]').focus({preventScroll:true});
-  return { guideEntry, practice, promptChat, get chatting() {return atChat();}, accepts: k => atChat() && expected === k };
+  return { guideEntry, savedEntry, promptChat, get chatting() {return atChat();}, accepts: k => atChat() && expected === k };
 }

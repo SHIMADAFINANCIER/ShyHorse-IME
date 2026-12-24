@@ -77,6 +77,8 @@ namespace Mafu.Setup
                 {
                     CanRemoveHost = Run(Removal, "-Preview", null);
                     if (CanRemoveHost) HostReason = "";
+                    else if (Directory.Exists(Path.Combine(user, "mafu_pinyin.userdb")))
+                        HostReason = "检测到普通拼音学习记录，将保留小狼毫。";
                 }
                 catch (Exception) { HostReason = "无法确认小狼毫为本机专用，已保留小狼毫。"; }
             }

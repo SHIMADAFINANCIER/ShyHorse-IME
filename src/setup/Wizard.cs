@@ -651,7 +651,7 @@ namespace Mafu.Setup
             if (remove)
             {
                 Heading("卸载马头输入法", "将移除马头输入法、对局候选窗和对应的 Windows 输入法入口。");
-                Option("同时删除个人词库和设置", "默认保留，方便以后重装。删除后无法恢复。",
+                Option("同时删除个人词库和设置", "默认保留。勾选后删除手动词库和设置，保留普通拼音学习记录。",
                     Choices.Erase, true, value => Choices.Erase = value);
                 string note = canRemoveHost ? "" : !hasHost ? "未检测到小狼毫。" :
                     string.IsNullOrWhiteSpace(hostReason) ? "小狼毫可能仍由其他输入方案使用，将予以保留。" : hostReason;
@@ -661,7 +661,7 @@ namespace Mafu.Setup
             {
                 Heading("发现已安装的马头输入法", "可以直接升级，无需先卸载旧版。");
                 Line("版本", Versions);
-                Line("个人词库", "保留已有词条、排序和分段");
+                Line("个人词库", "保留已有词条、排序、分段和普通拼音学习记录");
                 Line("推荐词库", "未改动的旧版推荐示例将更新，个人词条和已编辑的内容保留");
                 Line("输入法设置", "保留已有配置和登录启动选项");
             }
@@ -687,7 +687,7 @@ namespace Mafu.Setup
                 hasHost ? "复用现有版本" : "离线安装内置版本 0.18.0", remove && Choices.RemoveHost);
             if (remove || Upgrade)
             {
-                Line("词库和设置", Choices.Erase ? "永久删除马头输入法的个人数据" : "全部保留", Choices.Erase);
+                Line("词库和设置", Choices.Erase ? "删除手动词库和设置，保留普通拼音学习记录" : "全部保留", Choices.Erase);
                 if (Upgrade) Line("软件版本", Versions);
             }
             else

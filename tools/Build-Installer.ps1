@@ -55,6 +55,7 @@ try {
         '/resource:src\settings\Tutorial.css,Tutorial.css','/resource:src\settings\Tutorial.js,Tutorial.js',
         '/resource:assets\TutorialMenu.png,TutorialMenu.png','/resource:assets\ShyHorseLaugh.png,ShyHorseLaugh.png',
         '/resource:assets\TutorialLibrary.png,TutorialLibrary.png','/resource:assets\TutorialPinyin.png,TutorialPinyin.png',
+        '/resource:assets\TutorialNew.png,TutorialNew.png',
         '/resource:assets\Alipay.jpg,Alipay.jpg','/resource:assets\WeChat.jpg,WeChat.jpg',
         '/resource:docs\images\shyhorse.gif,shyhorse.gif')
     Build-MafuBinary ($common + @('/platform:x64','/out:.build\package\installer\MafuControl.exe') + $control)

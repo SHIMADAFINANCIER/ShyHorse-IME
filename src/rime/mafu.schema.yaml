@@ -17,7 +17,7 @@ __patch:
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "1.0"
+  version: "1.2"
   description: "内测版。命中替写后按空格填入首段，逐段手动发送。支持个人词库、预设分段和快捷键。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.
@@ -32,7 +32,9 @@ menu:
 translator:
   dictionary: luna_pinyin
   prism: mafu
-  enable_user_dict: false
+  # Learn ordinary pinyin separately from other Luna schemas and manual rewrites.
+  enable_user_dict: true
+  user_dict: mafu_pinyin
 
 # Use the normal table_translator slot with a private, read-only phrase file.
 custom_phrase:
