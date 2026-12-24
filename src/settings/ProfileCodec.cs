@@ -45,6 +45,7 @@ namespace Matou
             return serializer.Serialize(new {
                 version = 1,
                 normalCount = 2,
+                autoSegment = true,
                 groups = recommended ? groups : new[] { groups[0] },
                 records = recommended ? serializer.DeserializeObject(Resource("recommended.json")) : new object[0],
                 keys = new[] { "Enter", "Space", "Tab", "Backspace", "Escape", "Space" },
@@ -257,7 +258,7 @@ namespace Matou
             if (!protect) output.Append('\t').Append(part);
         }
 
-        static void WriteDictionary(Fields root, StringBuilder output)
+        internal static void WriteDictionary(Fields root, StringBuilder output)
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
             var groups = new Dictionary<int, HashSet<string>>();
@@ -319,6 +320,9 @@ namespace Matou
             int normal = root.ContainsKey("normalCount") ? Value<int>(root, "normalCount") : 2;
             Check(normal >= 1 && normal <= 6, "普通候选数需为 1～6 的整数。");
             output.Append("N\t").Append(normal).Append('\n');
+            // Legacy profiles and snapshots omit this flag and default to enabled.
+            if (root.ContainsKey("autoSegment") && !Value<bool>(root, "autoSegment"))
+                output.Append("A\t0\n");
             CheckKeys(Value<object[]>(root, "keys"), output);
             WriteDictionary(root, output);
             string tsv = output.ToString();

@@ -242,7 +242,7 @@ try {
     if (!(Get-Process -Name WeaselServer -ErrorAction SilentlyContinue)) {
         Start-Process -FilePath (Join-Path $install 'WeaselServer.exe') -WindowStyle Hidden -WorkingDirectory $install
     }
-    Write-MafuStage 74 '正在注册系统输入法和开始菜单入口，请允许系统授权'
+    Write-MafuStage 74 '正在注册系统输入法和开始菜单入口'
     $component = Join-Path $PSScriptRoot 'installer\Register-Mafu.ps1'
     & $component -OwnWeasel:$fresh -NoStartup:$NoStartup
     if ($LASTEXITCODE) { throw 'Windows 注册步骤未完成，请检查授权后重试。' }
@@ -262,7 +262,7 @@ try {
     }
     if ($deployed) { try { Invoke-MafuDeploy $install } catch { Write-Warning $_.Exception.Message } }
     if ($previousApp -and !(Test-MafuAdministrator) -and (Test-Path -LiteralPath $MafuCandidates)) {
-        Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -WindowStyle Hidden
+        Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -WindowStyle Normal
     }
     throw $cause
 }
@@ -275,7 +275,9 @@ else { Invoke-MafuProfile '--init-profile recommended' }
 if (!(Test-MafuAdministrator)) {
     # Launch here, after the elevated registration helper returns. The panel
     # needs only the original interactive user's rights.
-    $panel = Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -WindowStyle Hidden -PassThru
+    # MatouCandidates is a windowless tray app until the user requests a form.
+    # SW_HIDE can hide that first interactive window, including the tutorial.
+    $panel = Start-Process -FilePath $MafuCandidates -WorkingDirectory $MafuRoot -WindowStyle Normal -PassThru
     if ($panel.WaitForExit(1000) -and $panel.ExitCode -ne 0) {
         throw '游戏候选窗启动失败。请从开始菜单打开「马头输入法游戏候选窗」。'
     }

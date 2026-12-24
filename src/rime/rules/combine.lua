@@ -8,7 +8,7 @@ local styles = {
   {['字母']=true, ['数字']=true}
 }
 
-local function offerCombinations(text, pos, codes, hits, add, replace, result)
+local function offerCombinations(codes, hits, assemble, result, automatic)
   -- All offsets refer to unmodified input. Assemble complete replacements
   -- only once; a symbol produced by one rule never triggers another.
   local function combine(limit, style)
@@ -29,17 +29,13 @@ local function offerCombinations(text, pos, codes, hits, add, replace, result)
     end
     if #edits == 0 then return end
     table.sort(edits, function(a, b) return a.at < b.at end)
-    local parts, from = {}, 1
-    for _, edit in ipairs(edits) do
-      parts[#parts+1] = text:sub(from, pos[edit.at]-1)
-      parts[#parts+1] = edit.value
-      from = pos[edit.at + edit.size]
-    end
-    parts[#parts+1] = text:sub(from)
-    add(table.concat(parts), label)
+    assemble(edits, label)
   end
 
   local limit = math.min(4, 1 + math.floor(#codes / 5))
+  -- Keep the legacy variants' diversity, but combine all explicit personal
+  -- matches for the default action, even in a short phrase with several hits.
+  if automatic and hits[1].row.rank == 0 and #hits > limit then combine(#hits) end
   combine(4, 'examples')
   for _, style in ipairs(styles) do
     combine(limit, style)
@@ -49,7 +45,7 @@ local function offerCombinations(text, pos, codes, hits, add, replace, result)
   for n = 1, 6 do
     for _, hit in ipairs(hits) do
       local v = hit.row[n]
-      if v then replace(hit.at, hit.size, v[1], v[2]) end
+      if v then assemble({{at=hit.at, size=hit.size, value=v[1]}}, v[2]) end
       if #result == 6 then return result end
     end
   end

@@ -50,6 +50,159 @@ namespace Matou
                 "',bubbles:true,cancelable:true}))");
         }
 
+        static async Task ArmDelete(string selector)
+        {
+            string result = await Eval("const b=q('" + selector + "');" + @"
+                const before=b.getBoundingClientRect();
+                b.click();
+                const after=b.getBoundingClientRect(), style=getComputedStyle(b);
+                const [r,g,blue]=style.backgroundColor.match(/\d+/g).map(Number);
+                return b===q('.confirm-delete') && b.textContent==='确认删除？' &&
+                    r>150 && g<100 && blue<100 && style.color==='rgb(255, 255, 255)' &&
+                    ['x','y','width','height'].every(k=>Math.abs(before[k]-after[k])<1) &&
+                    !q('#shy-dict-studio').inert && !q('.lib-acts .gold-btn');");
+            if (result != "true") throw new Exception("Missing in-place red confirmation: " + selector);
+        }
+
+        static async Task ExerciseTransfer()
+        {
+            var originalPage = page;
+            var store = new ProfileStore(Path.Combine(Root, "transfer-data"));
+            store.Save(File.ReadAllText(Path.Combine(Root, "matou-profile.json")));
+            string initial = store.Load(), before = ProfileCodec.Export(initial);
+            int writes = 0, copies = 0, reads = 0;
+            string buffer = null;
+            using (var form = new SettingsForm(delegate { ++writes; }, store, Path.Combine(Root, "transfer-web")))
+            try
+            {
+                form.ReadLibraryText = () => { ++reads; return buffer; };
+                form.WriteLibraryText = s => { ++copies; buffer = s; };
+                page = form.Controls.OfType<WebView2>().Single();
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-8000, -8000);
+                form.Show();
+                await Wait("q('.export-library') && !q('#shy-dict-studio').inert");
+                await Eval("click('.export-library')");
+                await Wait("q('.lib-transfer[open] h3')?.textContent==='导出全部词库？'");
+                if (copies != 0 || reads != 0) throw new Exception("Unprompted clipboard access");
+                await Eval("click('.lib-transfer[open] button')");
+                await Wait("!q('.lib-transfer')");
+                await Eval("click('.export-library');click('.lib-transfer[open] .gold-btn')");
+                await Wait("q('.lib-notice').textContent.includes('已复制')");
+                if (copies != 1 || !buffer.Contains("ABCD") || !buffer.Contains("推荐词库") || buffer.Contains("normalCount"))
+                    throw new Exception("Export scope or settings leak");
+                await Eval("click('.lib-groups [aria-label=推荐词库]');click('.export-library')");
+                await Wait("q('.lib-notice').textContent.includes('已复制「推荐词库」')");
+                if (copies != 2 || buffer.Contains("ABCD") || reads != 0 || writes != 0)
+                    throw new Exception("Single group export failed");
+                string exported = buffer;
+                await Eval("click('.import-library')");
+                await Wait("q('.lib-transfer[open]')?.innerText.includes('全部重复') && !q('.lib-transfer .gold-btn')");
+                await Eval("click('.lib-transfer[open] button')");
+                await Wait("!q('.lib-transfer')");
+                buffer = "普通剪贴板内容";
+                await Eval("click('.import-library')");
+                await Wait("q('.lib-notice').innerText.includes('剪贴板') && !q('#shy-dict-studio').inert");
+                if (writes != 0 || store.Load() != initial) throw new Exception("Invalid/duplicate clipboard changed data");
+                // Delete only the word. Reimport into a new, unambiguously named library.
+                await Eval("click('.lib-detail .discard');click('.lib-detail .discard')");
+                await Wait("q('.lib-notice').innerText.includes('已删除原词') && !q('#shy-dict-studio').inert");
+                string deleted = ProfileCodec.Export(store.Load());
+                buffer = exported;
+                await Eval("click('.import-library')");
+                await Wait("q('.lib-transfer[open] .gold-btn') && q('.transfer-list').innerText.includes('推荐词库 (2)')");
+                await Snapshot("import-preview");
+                await Eval("click('.lib-transfer[open] button')");
+                await Wait("!q('.lib-transfer')");
+                if (writes != 1 || ProfileCodec.Export(store.Load()) != deleted) throw new Exception("Cancelled import saved");
+                await Eval("click('.import-library')");
+                await Wait("q('.lib-transfer[open] .gold-btn')");
+                buffer = "Clipboard changed after preview";
+                await Eval("click('.lib-transfer[open] .gold-btn')");
+                await Wait("q('.lib-acts button')?.textContent==='撤销' && q('.vrow .word')?.textContent==='你│+│里人│身体健康'");
+                if (reads != 4 || writes != 2 || !store.Load().Contains("推荐词库 (2)") ||
+                    !store.Load().Contains("\"normalCount\":6") || ProfileCodec.Export(store.Load()) != before)
+                    throw new Exception("Preview was not imported intact");
+                await Snapshot("imported");
+                await Eval("click('.lib-acts button')");
+                await Wait("q('.lib-notice').innerText.includes('修改已撤销')");
+                if (writes != 3 || ProfileCodec.Export(store.Load()) != deleted || store.Load().Contains("推荐词库 (2)"))
+                    throw new Exception("Import undo failed");
+                Console.WriteLine("PASS isolated dictionary copy, paste, preview, duplicate, cancel, import, preferences and undo");
+            }
+            finally { page = originalPage; }
+        }
+
+        static async Task ExerciseDeletion()
+        {
+            // Work on a second copy of the two-library fixture. Its saves and
+            // backup rotation must not affect the other WebView tests.
+            var settings = page;
+            string folder = Path.Combine(Root, "delete-data");
+            var store = new ProfileStore(folder);
+            store.Save(File.ReadAllText(Path.Combine(Root, "matou-profile.json")));
+            string runtime = Path.Combine(folder, "matou-user.tsv");
+            string baseline = File.ReadAllText(runtime);
+            const string word = ".lib-detail .lib-inline .discard";
+            const string result = ".vrow .lib-actions .discard";
+            const string group = ".group-actions .discard";
+            const string selected = "q('.lib-detail h3')?.textContent==='你家里人身体健康'";
+            int writes = 0;
+            using (var form = new SettingsForm(delegate { ++writes; }, store, Path.Combine(Root, "delete-web")))
+            try
+            {
+                page = form.Controls.OfType<WebView2>().Single();
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-8000, -8000);
+                form.Show();
+                await Wait("q('.lib-groups [aria-label=推荐词库]') && !q('#shy-dict-studio').inert");
+                await Eval("click('.lib-groups [aria-label=推荐词库]')");
+                await Wait(selected);
+                await ArmDelete(word);
+                await Snapshot("confirm-delete");
+                await GuideKey("Escape");
+                await Wait("!q('.confirm-delete') && q('" + word + "').textContent==='删除原词'");
+                await ArmDelete(result);
+                await Eval("click('.lib-meta')");
+                await Wait("!q('.confirm-delete')");
+                await ArmDelete(group);
+                await Eval("click('.lib-groups [aria-label=我的词库]')");
+                await Wait("!q('.confirm-delete') && q('.lib-detail h3')?.textContent==='ABCD'");
+                await Eval("click('.lib-groups [aria-label=推荐词库]')");
+                await ArmDelete(word);
+                await Eval("window.dispatchEvent(new Event('blur'))");
+                await Wait("!q('.confirm-delete')");
+                await ArmDelete(word);
+                await Task.Delay(5200);
+                await Wait("!q('.confirm-delete')");
+                if (writes != 0 || File.ReadAllText(runtime) != baseline)
+                    throw new Exception("Cancelled deletion was persisted.");
+
+                foreach (string selector in new[] { result, word, group })
+                {
+                    int prior = writes;
+                    await ArmDelete(selector);
+                    await Eval("click('" + selector + "')");
+                    await Wait("q('.lib-acts button')?.textContent==='撤销' && !q('#shy-dict-studio').inert");
+                    string deleted = File.ReadAllText(runtime), json = store.Load();
+                    if (writes != prior + 1 || deleted.Contains("W\t你家里人身体健康\t") ||
+                        !deleted.Contains("W\tABCD\tXYZM\tXY\tZ\tM") ||
+                        deleted.Contains("T\t你家里人身体健康\t") != (selector == result) ||
+                        json.Contains("推荐词库") != (selector != group))
+                        throw new Exception("Unexpected persisted deletion scope: " + selector);
+                    await Eval("click('.lib-acts button')");
+                    await Wait(selected + " && q('.vrow .word')?.textContent==='你│+│里人│身体健康' && !q('#shy-dict-studio').inert");
+                    if (writes != prior + 2 || File.ReadAllText(runtime) != baseline ||
+                        ProfileCodec.Export(store.Load()) != baseline)
+                        throw new Exception("Undo did not restore the dictionary: " + selector);
+                }
+                Console.WriteLine("PASS same-button deletion, cancellation, timeout, delete scopes and undo");
+            }
+            finally { page = settings; }
+        }
+
         static async Task ExerciseTutorial(ProfileStore store)
         {
             // Leave the real editor open with its saved six-normal-candidate
@@ -65,6 +218,8 @@ namespace Matou
                 page = guide.Controls.OfType<WebView2>().Single();
                 guide.Show();
                 await Wait("q('#guide [data-begin]') && q('#guide .guide-tray img')?.naturalWidth > 0");
+                for (int n = 0; !guide.TutorialReady && n < 50; ++n) await Task.Delay(80);
+                if (!guide.TutorialReady || !guide.Visible) throw new Exception("No visible tutorial acknowledgement.");
                 await Snapshot("tutorial-intro");
                 await Eval("click('#guide [data-begin]');click('[data-fill]')");
                 await Wait("q('[data-from]').value==='你家里人身体健康' && q('[data-to]').value==='你+里人身体健康' && !q('[data-expand]').disabled");
@@ -94,8 +249,8 @@ namespace Matou
                 await Eval("click('[data-fill]')");
                 await Wait("q('.screen img')?.naturalWidth > 100");
                 await Snapshot("tutorial-chat");
-                await GuideKey("3");
-                await GuideKey("Tab");
+                await Wait("q('.keys .suggest').dataset.key==='Space' && q('.guide-instruction').textContent.includes('空格')");
+                await GuideKey(" ");
                 foreach (var part in new[] { "你", "+", "里人", "身体健康" })
                 {
                     if (part != "你") { await GuideKey("Enter"); await GuideKey(" "); }
@@ -123,7 +278,16 @@ namespace Matou
             await Snapshot("home");
             await Eval("click('.vrow .lib-actions button')");
             await Wait("q('[data-enable]').checked && q('.pieces').children.length===4");
-            await Eval("click('[data-key=Space]');click('[data-key=Tab]')");
+            await Wait("q('.screen img')?.naturalHeight>290 && q('.keys .suggest small').textContent==='填入首段'");
+            await Eval("click('[data-key=\"1\"]')");
+            await Wait("q('.chat input').value==='你家里人身体健康'");
+            await Eval("click('[data-replay]');q('.chat input').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp'}));click('[data-key=Space]')");
+            await Wait("q('.chat input').value==='你家'");
+            await Eval("click('[data-replay]');click('[data-key=\"3\"]')");
+            await Wait("q('.chat input').value==='' && q('.keys .suggest').dataset.key==='Space' && q('.screen img')?.naturalWidth>100");
+            await Eval("click('[data-key=Space]')");
+            await Wait("q('.chat input').value==='你'");
+            await Eval("click('[data-replay]');click('[data-key=Space]')");
             await Wait("q('.chat input').value==='你'");
             foreach (var part in new[] { "+", "里人", "身体健康" })
             {
@@ -137,10 +301,12 @@ namespace Matou
             Console.WriteLine("PASS default preview and four manually sent trial messages");
             await Eval("click('.new-word');set('[data-from]','ABCD');set('[data-to]','④⚡🐉')");
             await Wait("q('.save').disabled && q('.entry-issue').innerText.includes('□')");
-            await Eval("set('[data-to]','XYZM');click('[data-expand]');document.querySelectorAll('.cut')[1].click();document.querySelectorAll('.cut')[2].click()");
+            await Eval("set('[data-to]','XYZM');click('[data-expand]');click('[data-key=Space]')");
+            await Wait("q('.chat input').value==='XYZM' && q('.sent').hidden");
+            await Eval("document.querySelectorAll('.cut')[1].click();document.querySelectorAll('.cut')[2].click()");
             await Wait("q('.screen img')?.naturalWidth>100 && q('.pieces').children.length===3");
             await Snapshot("split");
-            await Eval("click('[data-key=Space]');click('[data-key=Tab]')");
+            await Eval("click('[data-key=Space]')");
             await Wait("q('.chat input').value==='XY'");
             await Eval("click('.save')");
             await Wait("q('.lib-editor').hidden && q('.lib-notice').innerText.includes('已保存')");
@@ -152,13 +318,43 @@ namespace Matou
             await Eval("const s=q('input[type=range]');s.value=81;s.dispatchEvent(new Event('input'));click('.pos-save .gold-btn')");
             await Wait("q('.lib-notice').innerText.includes('已保存')");
             if (!store.Load().Contains("\"x\":81") || saves != 2) throw new Exception("Position not saved.");
+            await Wait("q('[data-page=support]').textContent==='好活当赏'");
             await Eval("click('[data-page=support]')");
-            await Wait("q('.lib-other').innerText.includes('二维码')");
+            await Wait(@"q('.support-center h3')?.textContent==='感谢你支持马头输入法' &&
+                q('.support-body').children.length===3 &&
+                document.querySelectorAll('.support-horses').length===2 &&
+                [...document.querySelectorAll('.support-horses')].every(row=>row.children.length===4 &&
+                    [...row.children].every(img=>img.src.endsWith('/shyhorse.gif') && img.naturalWidth>0)) &&
+                q('.support-code:first-child figcaption')?.textContent==='支付宝' &&
+                q('.support-code:last-child figcaption')?.textContent==='微信' &&
+                q('.alipay img')?.src.endsWith('/alipay.jpg') && q('.wechat img')?.src.endsWith('/wechat.jpg') &&
+                q('.alipay img').naturalWidth>0 && q('.wechat img').naturalWidth>0");
+            await Snapshot("support");
+            await Eval("click('.support-center .gold-btn')");
+            await Wait("q('[data-page=position]').getAttribute('aria-pressed')==='true' && !q('.support-body')");
             await Eval("click('[data-page=keys]')");
             await Snapshot("keys");
             await Eval("click('[data-page=general]')");
             await Wait("q('[data-normal-count]').value==='2' && document.querySelectorAll('.candidate-slots .rewrite').length===4");
             await Snapshot("general");
+            await Wait("q('[data-auto-segment]').checked && q('.lib-other .gold-btn').disabled");
+            await Eval("click('[data-auto-segment]')");
+            await Wait("!q('.lib-other .gold-btn').disabled && q('.lib-notice').textContent.includes('未保存')");
+            await Eval("click('.lib-other .gold-btn')");
+            await Wait("!q('#shy-dict-studio').inert && q('.lib-other .gold-btn').disabled && !q('[data-auto-segment]').checked");
+            var runtime = Path.Combine(Root,"matou-user.tsv");
+            if (!store.Load().Contains("\"autoSegment\":false") || !File.ReadAllLines(runtime).Contains("A\t0"))
+                throw new Exception("Auto segment preference not persisted");
+            await Eval("click('[data-page=library]');click('.vrow .lib-actions button');click('[data-key=Space]')");
+            await Wait("q('.chat input').value==='' && q('.keys .suggest').dataset.key==='Tab'");
+            await Eval("click('[data-key=Tab]')");
+            await Wait("q('.chat input').value===q('.part span').textContent");
+            await Eval("click('.back-home');click('[data-page=general]');click('.lib-other .lib-row button')");
+            await Wait("q('[data-auto-segment]').checked && !q('.lib-other .gold-btn').disabled");
+            await Eval("click('.lib-other .gold-btn')");
+            await Wait("!q('#shy-dict-studio').inert && q('.lib-other .gold-btn').disabled");
+            if (File.ReadAllLines(runtime).Contains("A\t0")) throw new Exception("Reset did not enable automatic segmentation");
+            Console.WriteLine("PASS one-space split, explicit and arrow selection, single piece, opt-out and restore");
             foreach (int n in new[] { 1, 3, 4, 5, 6 })
             {
                 await Eval("set('[data-normal-count]'," + n + ")");
@@ -170,7 +366,15 @@ namespace Matou
                 if (n==1 || n==6) await Snapshot("ratio-" + n);
             }
             await Eval("click('[data-page=keys]');click('[data-page=general]')");
-            await Wait("q('[data-normal-count]').value==='6'");
+            await Wait("q('[data-normal-count]').value==='6' && q('.general-slogan')?.textContent==='马虽羞涩，言语犀利'");
+            await Eval("click('[data-page=support]');click('.support-center .gold-btn')");
+            await Wait("q('.general-slogan') && q('[data-normal-count]').value==='6' && !q('.support-body')");
+            await Eval("click('[data-page=library]');click('.vrow .lib-actions button')");
+            await Wait("!q('.trial-normal-only').hidden && q('.keys .suggest small').textContent==='选中普通词'");
+            await Eval("click('[data-key=Space]')");
+            await Wait("q('.chat input').value===q('[data-from]').value");
+            await Eval("click('.back-home');click('[data-page=general]')");
+            Console.WriteLine("PASS payment images, four animated horses per side, return navigation and general slogan");
             Console.WriteLine("PASS settings host, native preview, glyph check, segmentation, position, six ratios and persistence");
         }
 
@@ -191,7 +395,7 @@ namespace Matou
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-8000,-8000);
                 form.Shown += async delegate {
-                    try { await Exercise(store); await ExerciseTutorial(store); result=0; }
+                    try { await Exercise(store); await ExerciseTransfer(); await ExerciseDeletion(); await ExerciseTutorial(store); result=0; }
                     catch (Exception ex) { Console.Error.WriteLine(ex); }
                     finally { form.Dispose(); Application.ExitThread(); }
                 };

@@ -54,7 +54,7 @@ internal static class GameWindowTest
             for (int n = 1; n <= 6; ++n)
             {
                 var options = CandidateOptions.Parse("{\"normalCount\":" + n + "}");
-                var sample = PanelContext.SampleFor(options.NormalCount);
+                var sample = PanelContext.SampleFor(options.NormalCount, options.CanAutoSegment);
                 Require(sample.Rows.Length == 6 && sample.Spelling == "ni jia li ren shen ti jian kang" &&
                     sample.Rows[0].Text == "你家里人身体健康", "wrong sample");
                 for (int i = 1; i < sample.Rows.Length; ++i)
@@ -66,8 +66,12 @@ internal static class GameWindowTest
                 }
                 using (var panel = GameCandidateWindow.Preview(size.Width, size.Height, n - 1, sample, options))
                 {
-                    Require(panel.Height - normal.Height == (n == 6 ? 0 : rowHeight / 3),
-                        "expected exactly one divider when rewrites exist");
+                    Require(panel.Height - normal.Height == (n == 6 ? 0 : rowHeight / 3 + rowHeight * 3),
+                        "expected a divider and three preview rows only when rewrites exist");
+                    using (var manual = GameCandidateWindow.Preview(size.Width, size.Height, n - 1,
+                        PanelContext.SampleFor(n, false), options))
+                        Require(manual.Height - normal.Height == (n == 6 ? 0 : rowHeight / 3),
+                            "manual menu must retain its original height");
                     if (n < 6)
                     {
                         int splitY = rowHeight * 5 / 4 + rowHeight / 8 + n * rowHeight + rowHeight / 6;
@@ -86,6 +90,52 @@ internal static class GameWindowTest
         var progress = SegmentProgress.Parse(packet);
         Require(progress != null, "rejected sample " + packet);
         return PanelContext.Readout(progress);
+    }
+    static void Automatic()
+    {
+        Require(CandidateOptions.Parse("{}").CanAutoSegment &&
+                !CandidateOptions.Parse(@"{""autoSegment"":false}").CanAutoSegment &&
+                !CandidateOptions.Parse(@"{""normalCount"":6}").CanAutoSegment,
+                "incorrect automatic default, disabled override or 6+0");
+        var config = new CandidateOptions();
+        config.Keys[3] = CandidateOptions.SpaceKey;
+        Require(!config.CanAutoSegment, "automatic preview cannot take the undo binding");
+        config.Keys[3] = "退格";
+        config.Keys[4] = CandidateOptions.SpaceKey;
+        Require(!config.CanAutoSegment, "automatic preview cannot take the cancel binding");
+        int index;
+        const string packet = "A\t0\tni jia\t2\t你｜+\t1\tW\t你家\t\tF\t你+\t";
+        var page = CandidateMenu.Parse(packet, out index);
+        Require(page != null && index == 0 && page.AutoCount == 2 && page.AutoPreview == "你｜+" &&
+            page.AllowOriginal && page.Rows.Length == 2 && page.Rows[1].Kind == "F", "automatic menu metadata");
+        foreach (var invalid in new [] { packet.Replace("\t2\t", "\t49\t"), packet.Replace("\t2\t","\t0\t"),
+            packet.Replace("你｜+", ""), packet.Replace("你｜+", new string('字',1537)),
+            packet.Replace("\t1\tW", "\t2\tW"), packet.Replace("你｜+", "你\r+"), "A\t0\tx\t1\t+" })
+            Require(CandidateMenu.Parse(invalid, out index) == null && index == -1, "invalid automatic packet");
+        var manual = CandidateMenu.Parse("V\t1\tni jia\tW\t你家\t\tF\t你+\t", out index);
+        Require(manual != null && index == 1 && manual.AutoCount == 0 && !manual.AllowOriginal &&
+            manual.AutoPreview == "", "manual selection retained automatic metadata");
+        var single = CandidateMenu.Parse("A\t0\tjia\t1\t+\t0\tW\t家\t\tF\t+\t", out index);
+        Require(single != null && single.AutoCount == 1 && !single.AllowOriginal, "single automatic replacement");
+        var wide = new CandidateMenu("jia", page.Rows, 48, new string('字', 1536), false);
+        using (var original = GameCandidateWindow.Preview(1920, 1080, 0, manual))
+        using (var automatic = GameCandidateWindow.Preview(1920, 1080, 0, page))
+        using (var one = GameCandidateWindow.Preview(1920, 1080, 0, single))
+        using (var longPreview = GameCandidateWindow.Preview(1920, 1080, 0, wide))
+        using (var png = new MemoryStream(CandidatePreview.Render(page.Spelling,
+            new[]{"你家","你+"}, new[]{"正常整句","整句替写"}, 0, 2, "你｜+", true)))
+        using (var browser = Image.FromStream(png))
+        {
+            Require(automatic.Height == original.Height + 84 && one.Height == automatic.Height &&
+                browser.Size == automatic.Size, "WebView hit areas or automatic menu height");
+            Require(longPreview.Width <= 17 * 28 && longPreview.Height == automatic.Height, "preview text overflow");
+        }
+        var state = SegmentProgress.Parse("P\tautoConfirm\t2\t2\t你｜+\t你+");
+        Require(state != null && state.IsConfirmation && SegmentProgress.Parse("P\tautoConfirm\t1\t2\t你\t") == null,
+            "autoConfirm must follow confirmation rules");
+        var lines = PanelContext.Readout(state);
+        Require(lines[2].Contains("空格 填入首段") && lines[2].Contains("Enter 整句"), "wrong autoConfirm hint");
+        Console.WriteLine("PASS automatic/disabled modes, single and mixed previews, original choice and confirmation");
     }
     static void Layout(Size screen)
     {
@@ -150,7 +200,7 @@ internal static class GameWindowTest
             for (int count = 1; count <= 6; ++count)
             {
                 config.NormalCount = count;
-                using (var bitmap = GameCandidateWindow.Preview(1920, 1080, 0, PanelContext.SampleFor(count), config))
+                using (var bitmap = GameCandidateWindow.Preview(1920, 1080, 0, PanelContext.SampleFor(count, config.CanAutoSegment), config))
                 using (var stream = new MemoryStream())
                 {
                     bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
@@ -228,6 +278,7 @@ internal static class GameWindowTest
             Require(PanelContext.IsMatch("League of Legends"), "game process");
             Require(!PanelContext.IsMatch("LeagueClientUx") && !PanelContext.IsMatch("Other"), "process scope");
             PreviewMenus();
+            Automatic();
             Settings();
             TrayCommands();
             TraySwitches();
@@ -287,9 +338,13 @@ internal static class GameWindowTest
                 int painted = panel.PaintCount;
                 var sample = PanelContext.Sample;
                 var copy = Array.ConvertAll(sample.Rows, r => new CandidateRow(r.Kind, r.Text, r.Tail));
-                panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
+                panel.Present(area,2,new CandidateMenu(sample.Spelling, copy, sample.AutoCount, sample.AutoPreview, sample.AllowOriginal));
                 RefreshWindow();
                 Require(panel.PaintCount == painted, "identical menu was repainted");
+                panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
+                RefreshWindow();
+                Require(panel.PaintCount > painted && Bounds(handle).Height < bounds.Height, "stale automatic preview");
+                painted = panel.PaintCount;
                 copy[3] = new CandidateRow(copy[3].Kind, copy[3].Text, "jia");
                 panel.Present(area,2,new CandidateMenu(sample.Spelling, copy));
                 RefreshWindow();

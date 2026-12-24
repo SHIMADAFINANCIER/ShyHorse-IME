@@ -44,13 +44,15 @@ try {
     $manifest.Save((Join-Path $PWD '.build\Matou.manifest'))
     $control = @('.build\MatouVersion.cs','src\setup\LanguageProfile.cs','src\setup\RimeFiles.cs','src\setup\Control.cs')
     $profile = @('/resource:.build\profile\recommended.json,recommended.json','/resource:.build\profile\glyphs.json,glyphs.json',
-        'src\settings\ProfileCodec.cs','src\settings\ProfileStore.cs')
+        'src\settings\ProfileCodec.cs','src\settings\ProfileStore.cs','src\settings\DictionaryTransfer.cs')
     $panel = $art + $profile + @('.build\MatouVersion.cs','src\candidates\CandidatePipe.cs','src\candidates\GameCandidateWindow.cs',
         'src\candidates\GameCandidates.cs','src\settings\SettingsForm.cs',"/r:$setup\Microsoft.Web.WebView2.Core.dll",
         "/r:$setup\Microsoft.Web.WebView2.WinForms.dll",'/resource:src\settings\Settings.html,Settings.html',
         '/resource:src\settings\Settings.css,Settings.css','/resource:src\settings\Settings.js,Settings.js',
         '/resource:src\settings\Tutorial.css,Tutorial.css','/resource:src\settings\Tutorial.js,Tutorial.js',
-        '/resource:assets\TutorialMenu.png,TutorialMenu.png','/resource:assets\ShyHorseLaugh.png,ShyHorseLaugh.png')
+        '/resource:assets\TutorialMenu.png,TutorialMenu.png','/resource:assets\ShyHorseLaugh.png,ShyHorseLaugh.png',
+        '/resource:assets\Alipay.jpg,Alipay.jpg','/resource:assets\WeChat.jpg,WeChat.jpg',
+        '/resource:docs\images\shyhorse.gif,shyhorse.gif')
     Build-MafuBinary ($common + @('/platform:x64','/out:.build\package\installer\MafuControl.exe') + $control)
     Build-MafuBinary ($common + @('/platform:x86','/out:.build\package\installer\MafuControl32.exe') + $control)
     Build-MafuBinary (@('/target:winexe','/main:Uninstall','/out:.build\package\Uninstall.exe') + $wizard + 'src\setup\Uninstall.cs')
@@ -58,7 +60,8 @@ try {
     Build-MafuBinary ($common + @('/platform:x64','/target:winexe','/out:.build\package\installer\MatouCandidates.exe') + $panel)
     Build-MafuBinary ($common + @('/platform:x64','/main:GameWindowTest','/out:.build\tests\GameWindowTest.exe') + $panel + 'tests\candidates\GameWindowTest.cs')
     Build-MafuBinary ($common + @('/platform:x64','/main:Matou.SettingsTest','/out:.build\tests\SettingsTest.exe') + $panel + 'tests\settings\SettingsTest.cs')
-    Build-MafuBinary (@('/platform:x64','/main:Matou.ProfileTest','/out:.build\tests\ProfileTest.exe') + $profile + 'tests\settings\ProfileTest.cs')
+    Build-MafuBinary (@('/platform:x64','/main:Matou.ProfileTest','/out:.build\tests\ProfileTest.exe') + $profile +
+        @('tests\settings\ProfileTest.cs','tests\settings\DictionaryTransferTest.cs'))
     & .\.build\tests\ProfileTest.exe
     if ($LASTEXITCODE) { throw 'Profile tests failed' }
     Build-MafuBinary @('/platform:x64','/out:.build\tests\ProfileProbe.exe','src\setup\LanguageProfile.cs','tests\setup\ProfileProbe.cs')

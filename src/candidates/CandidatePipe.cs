@@ -24,18 +24,27 @@ namespace Matou
     internal sealed class CandidateMenu
     {
         // V, selected, spelling, then up to six (kind, text, remaining spelling)
-        // triples. Empty tails are meaningful, including the last field.
+        // triples. A adds segment count, preview and the original-choice flag
+        // before the same triples. An empty final spelling tail is meaningful.
         internal const int MaxRows = 6;
         const int MaxSpelling = 512, MaxText = 1536;
-        internal const int MaxBytes = 3 * (MaxSpelling + MaxRows * (MaxText + MaxSpelling)) + 64;
+        internal const int MaxBytes = 3 * (MaxSpelling + MaxText + MaxRows * (MaxText + MaxSpelling)) + 64;
         static readonly Regex UnsafeText = new Regex(@"[\p{Cc}\u2028\u2029]");
         internal readonly string Spelling;
         internal readonly CandidateRow[] Rows;
+        internal readonly int AutoCount;
+        internal readonly string AutoPreview;
+        internal readonly bool AllowOriginal;
 
-        internal CandidateMenu(string spelling, CandidateRow[] rows)
+        internal CandidateMenu(string spelling, CandidateRow[] rows) : this(spelling, rows, 0, "", false) { }
+
+        internal CandidateMenu(string spelling, CandidateRow[] rows, int autoCount, string autoPreview, bool allowOriginal)
         {
             Spelling = spelling;
             Rows = rows;
+            AutoCount = autoCount;
+            AutoPreview = autoPreview ?? "";
+            AllowOriginal = allowOriginal;
         }
 
         static bool Valid(string value, int limit)
@@ -46,22 +55,28 @@ namespace Matou
         internal static CandidateMenu Parse(string line, out int selected)
         {
             selected = -1;
-            if (line.Length < 5 || line[1] != '\t' || line[3] != '\t') return null;
-            bool legacy = line[0] == 'M';
-            if (!legacy && line[0] != 'V') return null;
-            var fields = line.Split(new[] { '\t' }, 4 + MaxRows * 3);
+            if (line == null || line.Length < 5 || line[1] != '\t' || line[3] != '\t') return null;
+            bool legacy = line[0] == 'M', automatic = line[0] == 'A';
+            if (!legacy && !automatic && line[0] != 'V') return null;
+            int header = automatic ? 6 : 3;
+            var fields = line.Split(new[] { '\t' }, header + 1 + MaxRows * 3);
             // During a live update the old Lua session may still send a seven-row text-only page.
-            int count = legacy ? fields.Length - 2 : (fields.Length - 3) / 3;
+            int count = legacy ? fields.Length - 2 : (fields.Length - header) / 3;
             if (count < 1 || count > (legacy ? 7 : MaxRows)) return null;
-            if (!legacy && fields.Length != 3 + count * 3) return null;
+            if (!legacy && fields.Length != header + count * 3) return null;
             int index = line[2] - '0';
             if (index < 0 || index >= count) return null;
             string spelling = legacy ? "" : fields[2];
             if (!Valid(spelling, MaxSpelling)) return null;
+            int pieces = 0;
+            if (automatic && (!Regex.IsMatch(fields[3], @"\A[1-9][0-9]?\z") ||
+                !int.TryParse(fields[3], out pieces) || pieces > 48 ||
+                string.IsNullOrWhiteSpace(fields[4]) || !Valid(fields[4], MaxText) ||
+                (fields[5] != "0" && fields[5] != "1"))) return null;
             var rows = new CandidateRow[count];
             for (int i = 0; i < count; ++i)
             {
-                int start = 3 + i * 3;
+                int start = header + i * 3;
                 string kind = legacy ? "N" : fields[start];
                 string text = legacy ? fields[2 + i] : fields[start + 1];
                 string tail = legacy ? "" : fields[start + 2];
@@ -70,7 +85,8 @@ namespace Matou
                 rows[i] = new CandidateRow(kind, text, tail);
             }
             selected = index;
-            return new CandidateMenu(spelling, rows);
+            return automatic ? new CandidateMenu(spelling, rows, pieces, fields[4], fields[5] == "1") :
+                new CandidateMenu(spelling, rows);
         }
     }
 
@@ -79,9 +95,10 @@ namespace Matou
     internal sealed class SegmentProgress
     {
         static readonly Regex Packet = new Regex(
-            @"\AP\t(pick|confirm|sent|ready|done)\t([1-9][0-9]?)\t([1-9][0-9]?)\t([^\p{Cc}\u2028\u2029]{1,1536})\t([^\p{Cc}\u2028\u2029]{0,1536})\z");
+            @"\AP\t(pick|confirm|autoConfirm|sent|ready|done)\t([1-9][0-9]?)\t([1-9][0-9]?)\t([^\p{Cc}\u2028\u2029]{1,1536})\t([^\p{Cc}\u2028\u2029]{0,1536})\z");
         internal readonly string Phase, Text, Detail;
         internal readonly int Index, Total;
+        internal bool IsConfirmation { get { return Phase == "confirm" || Phase == "autoConfirm"; } }
 
         SegmentProgress(GroupCollection data)
         {
@@ -99,7 +116,7 @@ namespace Matou
             if (value.Index > value.Total || value.Total > 48) return null;
             // While picking, the final number of pieces isn't known yet.
             if (value.Phase == "pick" && value.Total != value.Index + 1) return null;
-            if (value.Phase == "confirm" && value.Index != value.Total) return null;
+            if (value.IsConfirmation && value.Index != value.Total) return null;
             return value;
         }
     }

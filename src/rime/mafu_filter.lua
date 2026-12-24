@@ -147,6 +147,7 @@ local function field(s, limit)
 end
 
 local function update(env, ctx)
+  if env.manual_raw ~= ctx.input or ctx.composition:empty() then env.manual_raw = nil end
   if env.rebuilding then return end
   local f = env.flow
   if f and (f.phase == 'pick' or f.phase == 'confirm') and
@@ -173,6 +174,11 @@ local function update(env, ctx)
     header = history .. ' ' .. spelling:sub(#history+1)
   end
   local cells = {'V', tostring(offset), field(header, 512)}
+  local queue = space_plan(env, ctx, seg)
+  if queue then
+    cells[1] = 'A'
+    cells[4], cells[5], cells[6] = tostring(#queue), field(table.concat(queue, '｜'), 1536), history == '' and '1' or '0'
+  end
   for i = base, base + size - 1 do
     local candidate = seg:get_candidate_at(i)
     if not candidate then break end

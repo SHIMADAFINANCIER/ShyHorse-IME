@@ -32,7 +32,7 @@ namespace Mafu.Setup
                             if (form.IsDisposed) return;
                             form.Initialize(backend.InstalledVersion, backend.HasWeasel, backend.HasUserData,
                                 backend.CanRemoveHost, backend.HostReason);
-                            if (backend.CanStartTutorial) form.OpenTutorial = backend.StartTutorial;
+                            if (backend.CanStartTutorial) form.OpenTutorial = () => Task.Run(() => backend.StartTutorial());
                             form.Apply = delegate(WizardOptions options, Action<int, string> progress) {
                                 if (remove)
                                 {
@@ -71,7 +71,7 @@ namespace Mafu.Setup
         internal Step Page { get; private set; }
         internal int ExitCode { get; private set; }
         internal Action<WizardOptions, Action<int, string>> Apply;
-        internal Action OpenTutorial;
+        internal Func<Task> OpenTutorial;
         internal readonly WizardOptions Choices = new WizardOptions();
 
         static readonly bool Contrast = SystemInformation.HighContrast;
@@ -169,7 +169,7 @@ namespace Mafu.Setup
             ForeColor = Ivory;
             DoubleBuffered = true;
             animation.Tick += delegate {
-                if (elapsed.ElapsedMilliseconds >= WelcomeMotion.Duration) animation.Stop();
+                animation.Interval = Math.Max(16, WelcomeMotion.PauseRemaining(elapsed.ElapsedMilliseconds));
                 Invalidate(WelcomeArea);
             };
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -270,21 +270,34 @@ namespace Mafu.Setup
             Controls.Add(tutorial);
         }
 
-        void Finish()
+        async void Finish()
         {
+            if (!next.Enabled) return;
             if (tutorial != null && tutorial.Checked)
             {
-                try { OpenTutorial(); }
+                next.Enabled = tutorial.Enabled = false;
+                next.Text = "正在打开…";
+                try { await OpenTutorial(); }
                 catch (Exception)
                 {
-                    // Installation already succeeded. Do not retry or report a failed install.
-                    tutorial.Dispose();
-                    tutorial = null;
-                    TutorialHint("教程未能打开。请右键托盘马头图标，选择「新手教程」。");
+                    if (IsDisposed) return;
+                    // Keep the successful installation and offer an explicit retry or exit.
+                    next.Enabled = tutorial.Enabled = true;
+                    next.Text = "重试";
+                    if (!Controls.ContainsKey("tutorial-warning"))
+                    {
+                        tutorial.CheckedChanged += delegate { next.Text = tutorial.Checked ? "重试" : "完成"; };
+                        Controls.Add(new Label {
+                            Name = "tutorial-warning", Font = hint, BackColor = Raised, ForeColor = Warning,
+                            Text = "未能确认教程已打开。可重试，\r\n或取消勾选后从托盘打开。",
+                            Bounds = new Rectangle(Px(260), Px(455), Px(258), Px(54)),
+                            TextAlign = ContentAlignment.MiddleLeft
+                        });
+                    }
                     return;
                 }
             }
-            Close();
+            if (!IsDisposed) Close();
         }
 
         protected override bool ProcessDialogKey(Keys keyData)
@@ -473,6 +486,7 @@ namespace Mafu.Setup
             {
                 if (welcome == null) welcome = new WelcomeMotion(logo, Px(246));
                 elapsed.Restart();
+                animation.Interval = 16;
                 if (previewTime == null) animation.Start();
             }
             Page = page;
@@ -493,7 +507,8 @@ namespace Mafu.Setup
             if (page == Step.Working)
             {
                 top += Px(28);
-                Heading("正在" + Verb + "马头输入法", "请稍候，向导完成后会显示结果。");
+                Heading("正在" + Verb + "马头输入法", remove ? "请稍候，向导完成后会显示结果。" :
+                    "如弹出权限请求，请核对程序名称后点击「确定」或「是」。");
                 bar = new Panel { BackColor = Inner, Bounds = new Rectangle(0, top + Px(10), BodyWidth, Px(10)) };
                 bar.Paint += delegate(object sender, PaintEventArgs e) {
                     using (var brush = new SolidBrush(Cyan))
@@ -569,7 +584,7 @@ namespace Mafu.Setup
             void DrawRecommendation(Graphics g, int x)
             {
                 x += Side / 3;
-                Write(g, AccessibleDescription, RecommendationFont, ColorOf(0xFF6F67, SystemColors.WindowText),
+                Write(g, "推荐", RecommendationFont, ColorOf(0xFF6F67, SystemColors.WindowText),
                     new Rectangle(x, 0, Width - x, Height));
             }
 
@@ -605,12 +620,13 @@ namespace Mafu.Setup
             }
         }
 
-        void Option(string title, string note, bool value, bool enabled, Action<bool> set)
+        void Option(string title, string note, bool value, bool enabled, Action<bool> set, bool recommended = false)
         {
             Divider();
             var choice = new Choice {
                 Text = title, Side = Px(18), Font = option, ForeColor = Gold, Checked = value,
-                Enabled = enabled, AccessibleDescription = note, UseMnemonic = false,
+                Enabled = enabled, AccessibleDescription = recommended ? "推荐。" + note : note, UseMnemonic = false,
+                RecommendationFont = recommended ? banner : null,
                 Size = new Size(BodyWidth - Px(3), Math.Max(Px(24), option.Height + Px(3))),
                 Location = new Point(Px(3), top + Px(14)), Cursor = enabled ? Cursors.Hand : Cursors.Default
             };
@@ -656,8 +672,8 @@ namespace Mafu.Setup
                 Option("安装推荐词库", hasData ? "检测到保留的个人词库，将继续使用，不重复导入。" :
                     "仅含 1 条示例「你家里人身体健康 → 你｜+｜里人｜身体健康」，可编辑或删除。",
                     Choices.Recommended, !hasData, value => Choices.Recommended = value);
-                Option("登录 Windows 时启动对局候选窗", "取消勾选后，可从开始菜单手动启动。",
-                    Choices.Startup, true, value => Choices.Startup = value);
+                Option("登录 Windows 时启动对局候选窗", "取消勾选后，每次登录都需手动启动，否则会影响对局候选窗的正常使用。",
+                    Choices.Startup, true, value => Choices.Startup = value, true);
             }
         }
 
@@ -701,7 +717,7 @@ namespace Mafu.Setup
             Write(g, "马头输入法", banner, Ivory, new Rectangle(Px(73), 0, Px(104), head.Height));
             Write(g, "/", banner, Gold, new Rectangle(Px(170), 0, Px(14), head.Height));
             Write(g, Verb + "向导", banner, Ivory, new Rectangle(Px(188), 0, Px(135), head.Height));
-            Write(g, release, hint, Gold, new Rectangle(Px(500), 0, Px(140), head.Height), TextFormatFlags.Right);
+            Write(g, release + " 内测版", hint, Gold, new Rectangle(Px(500), 0, Px(140), head.Height), TextFormatFlags.Right);
             if (Page != Step.Checking && Page != Step.Error) PaintSteps(g);
             if (Page == Step.Welcome || Page == Step.Done) PaintPoster(g);
             using (var brush = new SolidBrush(Raised))

@@ -10,6 +10,10 @@ local function supported(app)
   return app == 'league of legends.exe' or app == 'notepad.exe'
 end
 
+local function auto_enabled(dict)
+  return dict.autoSegment and dict.normal < 6 and dict.keys.undo ~= 32 and dict.keys.cancel ~= 32
+end
+
 local function han_length(text)
   local count = 0
   for _, cp in utf8.codes(text) do
@@ -41,7 +45,7 @@ end
 -- All rewrite slots compete on the same scale. Start at the dictionary
 -- priority, demote successive choices by one, and break ties in insertion
 -- order (whole first). A missing kind never reserves a slot.
-local function ranked_rewrites(lexicon, source, word, last)
+local function ranked_rewrites(lexicon, source, word, last, automatic)
   if lexicon.normal == 6 then return {} end
   local whole = lexicon.words[source]
   if not last and utf8.len(source) == 1 and (not whole or whole.rank >= 4) then
@@ -64,7 +68,7 @@ local function ranked_rewrites(lexicon, source, word, last)
 
   if not last then
     local texts = {}
-    for _, v in ipairs(generate(source, lexicon)) do
+    for _, v in ipairs(generate(source, lexicon, automatic)) do
       if v.label ~= '拼音' and v.label ~= '首字母' then texts[#texts+1] = v.text end
     end
     -- Respect protected expressions and leave ordinary typing alone.
@@ -103,7 +107,8 @@ end
 local function mixed_menu(input, ctx, raw, lexicon)
   local completed = ctx:get_property('mafu_confirm') or ''
   if completed ~= '' then
-    local c = Candidate('mafu_confirm', 0, #raw, completed, '  Enter 整句  '..lexicon.names.split..' 分段')
+    local split = ctx:get_property('mafu_auto_confirm') == '1' and '空格' or lexicon.names.split
+    local c = Candidate('mafu_confirm', 0, #raw, completed, '  Enter 整句  '..split..' 分段')
     c.preedit = completed
     yield(c)
     return
@@ -205,8 +210,19 @@ local function mixed_menu(input, ctx, raw, lexicon)
       -- Literal input may have fewer originals than requested. The rewrite
       -- quota is still a ceiling, not a requirement to fill the entire menu.
       local limit = count + 6 - normal
-      for _, row in ipairs(choices or ranked_rewrites(lexicon, source, word, false)) do
+      local ranked = choices or ranked_rewrites(lexicon, source, word, false, auto_enabled(lexicon))
+      local complete
+      if prefix and not lexicon.splits[word] and auto_enabled(lexicon) then
+        -- With e.g. five ordinary slots, prefix variants must not crowd out
+        -- the only whole result that Space can safely use. Explicitly pinned
+        -- prefix menus keep their authored order.
+        for _, row in ipairs(ranked) do
+          if not row.partial and not seen[row.text] then complete = row; break end
+        end
+      end
+      for _, row in ipairs(ranked) do
         if count >= limit then break end
+        if complete and not seen[complete.text] and count == limit - 1 then row = complete end
         if row.partial then
           local kind = prefix and 'mafu_split_' .. prefix or 'mafu_last'
           emit(row.text, prefix or length, kind, '分段替写')
@@ -231,6 +247,7 @@ local function clear_draft(ctx)
   ctx:set_property('mafu_head', '')
   ctx:set_property('mafu_tail', '')
   ctx:set_property('mafu_confirm', '')
+  ctx:set_property('mafu_auto_confirm', '')
 end
 
 local function stop_flow(env, ctx)
@@ -251,12 +268,14 @@ local function display_choice(env, ctx, raw, hint)
   env.rebuilding = true
   clear_draft(ctx)
   local joined = table.concat(f.chosen)
+  local automatic = not raw and f.rewritten and auto_enabled(profile(ctx))
   if raw then
     ctx:set_property('mafu_head', joined)
     ctx:set_property('mafu_tail', hint or '')
     ctx.input = raw
   else
     ctx:set_property('mafu_confirm', joined)
+    if automatic then ctx:set_property('mafu_auto_confirm', '1') end
   end
   env.rebuilding = false
   ctx:refresh_non_confirmed_composition()
@@ -266,8 +285,50 @@ local function display_choice(env, ctx, raw, hint)
   elseif raw then
     env.report('pick', count, count+1, raw, divided)
   else
-    env.report('confirm', count, count, divided, joined)
+    env.report(automatic and 'autoConfirm' or 'confirm', count, count, divided, joined)
   end
+end
+
+local function is_rewrite(c)
+  return c.type == 'mafu_rewrite' or c.type == 'mafu_rest' or c.type == 'mafu_last'
+      or c.type:match('^mafu_split_') ~= nil
+end
+
+-- Shared by the menu and Space. Only a visible, complete candidate may claim
+-- the remaining spelling. A manual highlight overrides the default choice.
+local function space_plan(env, ctx, seg)
+  local dict, raw, f = profile(ctx), ctx.input, env.flow
+  if not auto_enabled(dict) or not supported(client(ctx)) or ctx:get_option('ascii_mode') or
+     seg.start ~= 0 or seg.selected_index >= env.page_size or (f and f.phase ~= 'pick') then return end
+  local first = seg:get_candidate_at(0)
+  if not first or first.type ~= 'mafu_whole' or first._end ~= #raw then return end
+  local selected = seg.selected_index
+  local manual = selected ~= 0 or env.manual_raw == raw
+  local choice
+  for i = selected, manual and selected or env.page_size - 1 do
+    local c = seg:get_candidate_at(i)
+    if not c then break end
+    if is_rewrite(c) and c._end == #raw then choice = c; break end
+  end
+  -- Keep a manually chosen rewrite even when the rest is ordinary text.
+  if not choice and f and f.rewritten then
+    local ordinary = seg:get_candidate_at(selected)
+    if ordinary and ordinary._end == #raw then choice = ordinary end
+  end
+  if not choice then return end
+  local source, pieces = first.text
+  if is_rewrite(choice) then
+    pieces = dict.presets[source] and dict.presets[source][choice.text]
+    if not pieces and not dict.words[source] then
+      for _, row in ipairs(generate(source, dict, true)) do
+        if row.text == choice.text then pieces = row.parts; break end
+      end
+    end
+  end
+  local queue = {}
+  if f then for _, text in ipairs(f.chosen) do queue[#queue+1] = text end end
+  for _, text in ipairs(pieces or {choice.text}) do queue[#queue+1] = text end
+  if #queue <= 48 then return queue end
 end
 
 local function take_choice(env, ctx, app, code)
@@ -286,8 +347,7 @@ local function take_choice(env, ctx, app, code)
   local source = cut and unicode_prefix(first.text, cut) or first.text
   local presets = supported(app) and profile(ctx).presets
   local pieces
-  if presets and presets[source] and (c.type == 'mafu_rewrite' or c.type == 'mafu_rest' or
-        c.type == 'mafu_last' or c.type:match('^mafu_split_')) then
+  if presets and presets[source] and is_rewrite(c) then
     pieces = presets[source][c.text]
   end
   if not f and rest == '' and not pieces then
@@ -309,7 +369,8 @@ local function take_choice(env, ctx, app, code)
     env.flow = f
   end
   -- One selection is one undo operation, even if it contains many pieces.
-  f.history[#f.history+1] = {raw=raw, hint=ctx:get_property('mafu_tail'), before=#f.chosen}
+  f.history[#f.history+1] = {raw=raw, hint=ctx:get_property('mafu_tail'), before=#f.chosen, rewritten=f.rewritten}
+  f.rewritten = f.rewritten or is_rewrite(c)
   for _, text in ipairs(pieces) do f.chosen[#f.chosen+1] = text end
   local suffix
   if rest ~= '' and cut then
@@ -330,6 +391,14 @@ local function submit_piece(env)
   env.engine:commit_text(value)
   env.report(f.phase, index, count, value, f.chosen[index+1])
   if last then env.flow = nil end
+end
+
+local function start_queue(env, ctx, app, pieces)
+  env.flow = {app=app, chosen=pieces, phase='sent', index=1}
+  clear_draft(ctx)
+  ctx:clear()
+  submit_piece(env)
+  return accepted
 end
 
 local function is_return(code)
@@ -356,12 +425,8 @@ end
 
 local function confirm_key(env, ctx, code, action, keys)
   local f = env.flow
-  if action == keys.split then
-    f.phase, f.index, f.history = 'sent', 1, nil
-    clear_draft(ctx)
-    ctx:clear()
-    submit_piece(env)
-    return accepted
+  if action == keys.split or (action == 32 and f.rewritten and auto_enabled(profile(ctx))) then
+    return start_queue(env, ctx, f.app, f.chosen)
   end
   if action == keys.next and action ~= keys.commit then return accepted end
   if action == keys.send or action == keys.commit or (code > 32 and code <= 126) then
@@ -383,6 +448,10 @@ local function process_segments(key, env, app)
   local code, mask = key.keycode, key.modifier
   if code >= 0xffb0 and code <= 0xffb9 then code = code - 0xffb0 + 48 end
   local modified = mask ~= 0 and mask ~= 2 and mask ~= 16 and mask ~= 18
+  if enabled and ctx:is_composing() and (code == 0xff52 or code == 0xff54 or
+      code == 0xff55 or code == 0xff56 or code == 45 or code == 61) then
+    env.manual_raw = ctx.input
+  end
   if f then
     local keys, action = profile(ctx).keys, key_id(code, mask)
     -- Modifier key-down events arrive before a Ctrl/Shift/Alt binding.
@@ -401,6 +470,7 @@ local function process_segments(key, env, app)
     if action == keys.undo then
       local prev = table.remove(f.history)
       while #f.chosen > prev.before do table.remove(f.chosen) end
+      f.rewritten = prev.rewritten
       display_choice(env, ctx, prev.raw, prev.hint)
       return accepted
     end
@@ -421,6 +491,11 @@ local function process_segments(key, env, app)
   end
   if modified or not ctx:is_composing() then return noop end
   if not enabled and not (ctx.input:match('^[A-Z]+$') and profile(ctx).words[ctx.input]) then return noop end
+  if code == 32 and enabled and not ctx.composition:empty() then
+    local seg = ctx.composition:back()
+    local queue = seg and space_plan(env, ctx, seg)
+    if queue then return start_queue(env, ctx, app, queue) end
+  end
   if code == 32 or (code >= 49 and code <= 48 + env.page_size) then return take_choice(env, ctx, app, code) end
   if f and code ~= 0xff52 and code ~= 0xff54 and code ~= 0xff55 and code ~= 0xff56 and
       code ~= 45 and code ~= 61 then

@@ -7,6 +7,7 @@
   const slotsPerPage = 6;
   const defaults = {
     normalCount: 2,
+    autoSegment: true,
     keys: ['Enter', 'Space', 'Tab', 'Backspace', 'Escape', 'Space'],
     general: [true, true, true, true],
     anchor: { x: 3, y: 53 }
@@ -23,7 +24,7 @@
   const origin = defaults.anchor;
   let profile, records = [], groupList = [], pending = null;
   let tutorial, openTutorial;
-  let anchor, positionDraft, lastPage = 'library', preferenceDraft, normalDraft;
+  let anchor, positionDraft, lastPage = 'library', preferenceDraft, normalDraft, autoDraft;
   let changed = false, formDirty = false, editorDirty = false;
   let previewSeq = 0;
   const previews = new Map();
@@ -40,7 +41,7 @@
       return anchor.x !== positionDraft.x || anchor.y !== positionDraft.y;
     }
     if (page === 'keys' || page === 'general') {
-      return (page === 'general' && normalDraft !== profile.normalCount) ||
+      return (page === 'general' && (normalDraft !== profile.normalCount || autoDraft !== profile.autoSegment)) ||
         preferenceDraft.some((value, i) => value !== profile[page][i]);
     }
     return !!revision || editorDirty || formDirty;
@@ -78,6 +79,7 @@
   }
 
   function fail(message) {
+    sharing = null;
     pending = null;
     shell.inert = !profile;
     showStatus(message || '未能保存设置。');
@@ -85,7 +87,8 @@
   }
 
   function attach(data) {
-    profile = { ...data, normalCount: data.normalCount ?? defaults.normalCount };
+    profile = { ...data, normalCount: data.normalCount ?? defaults.normalCount,
+      autoSegment: data.autoSegment ?? defaults.autoSegment };
     records = data.records;
     groupList = data.groups;
     anchor = data.anchor;
@@ -117,6 +120,10 @@
         // A separate window with a disposable practice dictionary, even on a fresh install.
         attach({ ...defaults, groups: [{ id: 1, name: '练习词库' }], records: [] });
         openTutorial();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (document.querySelector('#guide')?.getClientRects().length)
+            bridge.postMessage({ type: 'tutorialReady' });
+        }));
       } else {
         attach(data.profile);
         switchPage('library');
@@ -144,6 +151,17 @@
       info('✓ 已保存', true);
       result.onSaved();
       notifyChanges();
+    }
+    else if (data.type === 'libraryCopied' && sharing === 'exportLibrary') {
+      sharing = null;
+      shell.inert = false;
+      info('✓ 已复制「' + groupName(gid) + '」到剪贴板，可直接粘贴分享。', true);
+    }
+    else if (data.type === 'libraryPreview' && sharing === 'previewLibrary') {
+      sharing = null;
+      shell.inert = false;
+      info();
+      previewLibrary(data.plan);
     }
     else if (data.type === 'error')
       fail(data.message);
@@ -275,13 +293,48 @@
     status.classList.toggle('positive', positive);
   }
 
-  function confirmRow(t, verb, fn) {
-    info(t);
-    acts.append(btn('取消', () => info()), btn(verb, () => {
-      info();
-      fn();
-    }, 'gold-btn'));
+  // Only the same, still-mounted button can confirm its own deletion.
+  let armedDelete = null;
+  function cancelDelete() {
+    if (!armedDelete) return;
+    const { button, text, label, timer } = armedDelete;
+    clearTimeout(timer);
+    armedDelete = null;
+    button.classList.remove('confirm-delete');
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
   }
+
+  function deleteButton(text, description, remove, label = text) {
+    const button = btn(text, () => {
+      if (pending || !button.isConnected) return;
+      if (hasChanges()) {
+        cancelDelete();
+        return leave(render);
+      }
+      const confirmed = armedDelete?.button === button && performance.now() < armedDelete.until;
+      cancelDelete();
+      if (confirmed) return leave(remove);
+      button.classList.add('confirm-delete');
+      button.textContent = '确认删除？';
+      button.setAttribute('aria-label', '确认删除？' + description);
+      armedDelete = { button, text, label, until: performance.now() + 5000, timer: setTimeout(cancelDelete, 5000) };
+    }, 'discard', label);
+    button.title = description;
+    button.onblur = () => { if (armedDelete?.button === button) cancelDelete(); };
+    button.onkeydown = e => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+    };
+    return button;
+  }
+
+  function cancelOutside(e) {
+    if (armedDelete && !armedDelete.button.contains(e.target)) cancelDelete();
+  }
+  document.addEventListener('pointerdown', cancelOutside, true);
+  document.addEventListener('click', cancelOutside, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') cancelDelete(); }, true);
+  window.addEventListener('blur', cancelDelete);
 
   function choose(r) {
     leave(() => {
@@ -369,6 +422,93 @@
     checkName();
   }
 
+  let sharing = null;
+  function transfer(type) {
+    if (tutorial || pending || sharing) return;
+    sharing = type;
+    shell.inert = true;
+    info(type === 'exportLibrary' ? '正在复制词库…' : '正在检查剪贴板中的词库…');
+    try {
+      bridge.postMessage({ type, groupId: gid });
+    } catch {
+      fail('未能访问剪贴板，请重试。');
+    }
+  }
+
+  function transferDialog(title, content, action, confirm) {
+    const dialog = mk('dialog', 'lib-transfer');
+    const heading = mk('h3', '', title);
+    heading.id = 'transfer-title';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const buttons = div('lib-inline');
+    const cancel = btn(confirm ? '取消' : '关闭', () => dialog.close());
+    buttons.append(cancel);
+    if (confirm) buttons.append(btn(action, () => {
+      dialog.close();
+      confirm();
+    }, 'gold-btn'));
+    dialog.append(heading, content, buttons);
+    dialog.onclose = () => dialog.remove();
+    home.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  }
+
+  function previewLibrary(plan) {
+    const box = div('transfer-body');
+    const counts = div('transfer-counts');
+    for (const [label, n] of [['原词', plan.total], ['新增', plan.records.length], ['重复跳过', plan.duplicates]]) {
+      const entry = div('');
+      entry.append(small(label), mk('strong', '', n));
+      counts.append(entry);
+    }
+    const list = div('transfer-list');
+    for (const item of plan.details) {
+      const row = div('lib-row');
+      row.append(mk('span', '', item.name === item.source ? item.name : item.source + ' → ' + item.name),
+        small(item.count ? '新增 ' + item.count + ' / ' + item.total : item.total ? '全部重复' : '空词库'));
+      list.append(row);
+    }
+    box.append(counts, list);
+    if (!plan.records.length) {
+      box.append(div('', '没有需要导入的新词条。'));
+      transferDialog('导入词库', box);
+      return;
+    }
+    box.append(div('', '将新建 ' + plan.groups.length + ' 个词库，不覆盖已有词库。'));
+    if (plan.conflicts)
+      box.append(div('transfer-warning', '新增中有 ' + plan.conflicts + ' 条原词相同、内容不同，将分别保留。保护词会影响所有词库。'));
+    transferDialog('导入词库', box, '确认导入', () => {
+      // Apply the previewed copy only. A later change on the clipboard cannot
+      // substitute another library between the preview and confirmation.
+      const old = { groups: groupList, records };
+      const previous = { gid, selected, filter, search: search.value };
+      persist({ groups: groupList.concat(plan.groups), records: records.concat(plan.records) }, () => {
+        selectGroup(plan.groups[0].id);
+        saved('已导入 ' + plan.records.length + ' 个原词，跳过 ' + plan.duplicates + ' 个重复项', old, () => {
+          gid = previous.gid;
+          selected = previous.selected;
+          filter = previous.filter;
+          search.value = previous.search;
+          highlight = null;
+        });
+      });
+    });
+  }
+
+  function shareLibrary(exporting) {
+    if (sharing) return;
+    leave(() => {
+      render();
+      if (!exporting) return transfer('previewLibrary');
+      if (gid) return transfer('exportLibrary');
+      transferDialog('导出全部词库？', div('transfer-body',
+        '将复制全部 ' + groupList.length + ' 个词库中的 ' + records.length +
+        ' 个原词和对应替写，不含快捷键及个人设置。只想分享一个词库，请先在左侧选中它。'),
+        '复制全部', () => transfer('exportLibrary'));
+    });
+  }
+
   function groups() {
     left.replaceChildren(div('label', '词库'));
     for (const g of [{ id: 0, name: '全部词库' }, ...groupList]) {
@@ -391,13 +531,21 @@
       });
     }
     left.append(btn('＋ 新建词库', () => start(false), 'create-group'));
+    const share = div('library-share');
+    const read = btn('导入', () => shareLibrary(false), 'import-library', '从剪贴板导入词库');
+    const copy = btn('导出', () => shareLibrary(true), 'export-library', '将词库导出到剪贴板');
+    read.title = '从 Windows 剪贴板读取词库并预览';
+    copy.title = '将「' + groupName(gid) + '」复制到 Windows 剪贴板';
+    share.append(read, copy);
+    left.append(share);
     if (gid) {
       const a = div('group-actions');
-      a.append(btn('改名', () => start(true)), btn('删除库', () => leave(() => {
-        const id = gid, old = { groups: groupList, records };
-        const remaining = groupList.filter(g => g.id !== id);
-        const note = remaining.length ? '' : '删除后将新建空的「我的词库」。';
-        confirmRow('删除「' + groupName(id) + '」及其中 ' + groupRows(id).length + ' 个原词和对应替写？' + note, '确认删除', () => {
+      const id = gid;
+      const note = groupList.length > 1 ? '' : '删除后将新建空的「我的词库」。';
+      a.append(btn('改名', () => start(true)), deleteButton('删除库',
+        '删除「' + groupName(id) + '」及其中 ' + groupRows(id).length + ' 个原词和对应替写。' + note, () => {
+          const old = { groups: groupList, records };
+          const remaining = groupList.filter(g => g.id !== id);
           persist({
             groups: remaining.length ? remaining : [{ id: 1, name: '我的词库' }],
             records: records.filter(r => r.group !== id)
@@ -408,8 +556,7 @@
               selected = null;
             });
           });
-        });
-      }), 'discard'));
+        }));
       left.append(a);
     }
   }
@@ -449,6 +596,7 @@
   }
 
   function render() {
+    cancelDelete();
     search.dataset.before = search.value;
     groups();
     words();
@@ -493,32 +641,20 @@
   }
 
   function removeWord(r) {
-    leave(() => {
-      const old = { records };
-      confirmRow('删除原词「' + r.word + '」和对应的 ' + r.items.length + ' 条替写？', '删除整个原词', () => {
-        persist({ records: records.filter(x => x !== r) }, () => {
-          selected = null;
-          render();
-          saved('已删除原词和对应替写', old, () => {
-            selected = r;
-          });
-        });
-      });
+    const old = { records };
+    persist({ records: records.filter(x => x !== r) }, () => {
+      selected = null;
+      render();
+      saved('已删除原词和对应替写', old, () => { selected = r; });
     });
   }
 
   function removeResult(r, o) {
-    leave(() => {
-      const old = { records };
-      const next = { ...r, items: r.items.filter(x => x !== o) };
-      confirmRow('只删除「' + o.text + '」和它的分段，保留原词「' + r.word + '」。', '删除这条替写', () => {
-        persist({ records: records.map(x => x === r ? next : x) }, () => {
-          reveal(next);
-          saved('已删除一条替写', old, () => {
-            selected = r;
-          });
-        });
-      });
+    const old = { records };
+    const next = { ...r, items: r.items.filter(x => x !== o) };
+    persist({ records: records.map(x => x === r ? next : x) }, () => {
+      reveal(next);
+      saved('已删除一条替写', old, () => { selected = r; });
     });
   }
 
@@ -540,7 +676,7 @@
       meta = true;
       info();
       render();
-    })), btn('删除原词', () => removeWord(r), 'discard'));
+    })), deleteButton('删除原词', '删除原词「' + r.word + '」和对应的 ' + r.items.length + ' 条替写。', () => removeWord(r)));
     top.append(name, tools);
     const tags = [groupName(r.group)];
     if (r.py)
@@ -574,8 +710,8 @@
       }
       const edit = btn('编辑', () => leave(() => launch(r, o, false)), '', '编辑' + o.text);
       const trial = btn('试打', () => leave(() => launch(r, o, true)), '', '试打' + o.text);
-      const del = '删除';
-      actions.append(edit, trial, btn(del, () => removeResult(r, o), 'discard', del + o.text));
+      actions.append(edit, trial, deleteButton('删除', '只删除「' + o.text + '」和它的分段，保留原词「' + r.word + '」。',
+        () => removeResult(r, o), '删除' + o.text));
       row.append(mk('span', 'index', i + 1), term, arr, actions);
       right.append(row);
     });
@@ -760,11 +896,27 @@
   }
 
   function supportPage() {
-    const area = div('support-body'), placeholder = div('qr-spot');
-    placeholder.append(div('horse-emblem'), small('收款二维码待添加'));
-    area.append(mk('h3', '', '感谢你支持马头输入法'), placeholder, btn('返回设置', () => {
-      switchPage(lastPage);
-    }, 'gold-btn'));
+    function picture(name, alt) {
+      const img = mk('img');
+      img.src = 'https://matou.invalid/' + name;
+      img.alt = alt;
+      img.draggable = false;
+      return img;
+    }
+    const area = div('support-body'), horses = div('support-horses');
+    horses.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 4; ++i)
+      horses.append(picture('shyhorse.gif', ''));
+
+    const center = div('support-center'), codes = div('support-codes');
+    for (const [name, label] of [['alipay', '支付宝'], ['wechat', '微信']]) {
+      const code = mk('figure', 'support-code ' + name);
+      code.append(mk('figcaption', '', label), picture(name + '.jpg', label + '收款二维码'));
+      codes.append(code);
+    }
+    center.append(mk('h3', '', '感谢你支持马头输入法'), codes,
+      btn('返回设置', () => switchPage(lastPage), 'gold-btn'));
+    area.append(horses, center, horses.cloneNode(true));
     other.append(area);
   }
 
@@ -807,6 +959,8 @@
   function otherPage() {
     other.replaceChildren();
     other.classList.toggle('on-position', page === 'position');
+    other.classList.toggle('on-support', page === 'support');
+    other.classList.toggle('on-general', page === 'general');
     if (page === 'position')
       return positionPage();
     if (page === 'support')
@@ -816,7 +970,10 @@
     const top = div('lib-row');
     top.append(mk('h3', '', hot ? '快捷键' : '综合设置'), btn('恢复默认', () => {
       preferenceDraft = [...defaults[page]];
-      if (!hot) normalDraft = defaults.normalCount;
+      if (!hot) {
+        normalDraft = defaults.normalCount;
+        autoDraft = defaults.autoSegment;
+      }
       otherPage();
       notifyChanges();
       info(changed ? '已恢复默认值，尚未保存。' : defaultMsg);
@@ -824,7 +981,10 @@
     other.append(top);
     const apply = btn('保存', () => {
       const patch = { [page]: values.slice() };
-      if (!hot) patch.normalCount = normalDraft;
+      if (!hot) {
+        patch.normalCount = normalDraft;
+        patch.autoSegment = autoDraft;
+      }
       persist(patch, () => {
         saved(hot ? '快捷键' : '综合设置');
         otherPage();
@@ -836,7 +996,8 @@
       info(changed ? '设置未保存。' : defaultMsg);
       apply.disabled = !changed;
     }
-    if (!hot) other.append(candidateRatio(refresh));
+    const rows = hot ? other : div('general-toggles');
+    if (!hot) other.append(candidateRatio(refresh), rows);
     titles.forEach((s, i) => {
       const line = div('lib-toggle');
       if (!hot) {
@@ -885,14 +1046,26 @@
         k.disabled = i === 0;
         line.append(mk('span', '', s), k);
       }
-      other.append(line);
+      rows.append(line);
     });
-    if (hot)
+    if (!hot) {
+      const line = div('lib-toggle');
+      const [label, checkbox] = toggle('命中替写时自动分段', autoDraft);
+      checkbox.dataset.autoSegment = '';
+      checkbox.onchange = () => {
+        autoDraft = checkbox.checked;
+        refresh();
+      };
+      line.append(label);
+      rows.append(line);
+    } else
       other.append(div('lib-remark', 'Enter 固定用于回车。“只上屏整句”和“提取下一段”可共用一个按键。'));
     const end = div('lib-cta');
     end.append(apply);
     apply.disabled = !hasChanges();
     other.append(end);
+    if (!hot)
+      other.append(div('general-slogan', '马虽羞涩，言语犀利'));
   }
 
   function switchPage(p) {
@@ -904,8 +1077,10 @@
     other.hidden = !lib.hidden;
     if (p === 'keys' || p === 'general')
       preferenceDraft = [...profile[p]];
-    if (p === 'general')
+    if (p === 'general') {
       normalDraft = profile.normalCount;
+      autoDraft = profile.autoSegment;
+    }
     if (p === 'position')
       positionDraft = { ...anchor };
     info();
@@ -1150,6 +1325,9 @@
     let pick = 1, buffer = '', wholeOnly = false;
     let trialRows = [], rewriteNumber = 0;
     const spelling = () => pinyin.value.trim().replace(/\s/g, '').toLowerCase() || source[0];
+    // 方向键改选普通项时，空格始终选当前项。也不抢用户自定义的撤回或取消键。
+    const autoPick = () => profile.autoSegment && rewriteNumber > 0 && pick === rewriteNumber &&
+      profile.keys[3] !== 'Space' && profile.keys[4] !== 'Space';
 
     // 设置页没有连接实时拼音引擎。只试当前这条替写，普通项取自原词、
     // 已保存的同音词和原词前缀。候选不足时保持原样，不重复填充。
@@ -1268,19 +1446,22 @@
       q('.trial-normal-only').hidden = !!rewriteNumber || phase !== 'menu';
       if (phase === 'menu') {
         // 与 GameCandidateWindow.Render 的 1920×1080 预览行高和金色分隔线对齐。
+        const auto = autoPick();
         const gap = rewriteNumber ? 9 : 0;
-        const height = 35 + 6 + 28 * trialRows.length + gap;
+        const height = 35 + 6 + 28 * trialRows.length + gap + (auto ? 84 : 0);
         const zones = trialRows.map(({text}, i) => {
           const y = 35 + 3 + 28 * i + (i + 1 >= rewriteNumber ? gap : 0);
           return [y * 100 / height, 28 * 100 / height, String(i + 1), '选择' + text];
         });
         const texts = trialRows.map(row => row.text);
-        showFrame({
-          type: 'preview', raw: spelling(), texts, labels: trialRows.map(row => row.label), selected: pick - 1
-        }, texts.join('、'), zones);
+        const packet = { type: 'preview', raw: spelling(), texts, labels: trialRows.map(row => row.label), selected: pick - 1 };
+        if (auto)
+          Object.assign(packet, { autoCount: total, autoPreview: partsText, allowOriginal: true });
+        showFrame(packet, texts.join('、'), zones);
         if (rewriteNumber) {
-          setKeys(['选原词', pick === rewriteNumber ? '选中替写' : '选中普通词', '选替写'],
-            1, ['1', 'Space', String(rewriteNumber)]);
+          const spaceLabel = auto ? (total > 1 ? '填入首段' : '填入替写') :
+            (pick === rewriteNumber ? '选中替写' : '选中普通词');
+          setKeys(['选原词', spaceLabel, '选替写'], 1, ['1', 'Space', String(rewriteNumber)]);
         } else {
           const several = trialRows.length > 1;
           setKeys([several ? '上一项' : '', '选中普通词', several ? '下一项' : ''],
@@ -1288,12 +1469,16 @@
         }
       }
       else if (phase === 'confirm') {
+        const auto = autoPick() && split !== 'Space';
         showFrame({
-          type: 'progress', phase: 'confirm', index: total, total, text: partsText, detail: source[1]
+          type: 'progress', phase: auto ? 'autoConfirm' : 'confirm', index: total, total, text: partsText, detail: source[1]
         }, '待确认 ' + partsText, [
-          [36, 16, split, '分段上屏'], [52, 15, commit, '整句上屏'], [67, 15, send, '整句并回车']
+          [36, 16, split, '分段上屏'], [52, 15, auto ? 'Space' : commit, auto ? '填入首段' : '整句上屏'], [67, 15, send, '整句并回车']
         ]);
-        setKeys(['上屏首段', '整句上屏', '整句发送'], 0);
+        if (auto)
+          setKeys(['分段上屏', '填入首段', '整句发送'], 1, [split, 'Space', send]);
+        else
+          setKeys(['上屏首段', '整句上屏', '整句发送'], 0);
       }
       else if (phase === 'piece') {
         showFrame({
@@ -1338,6 +1523,12 @@
       buffer = alt ? source[1] : trialRows[pick - 1].text;
     }
 
+    function firstPiece() {
+      phase = 'piece';
+      step = 0;
+      buffer = parts[0];
+    }
+
     q('[data-try-rewrite]').onclick = () => {
       pickResult(true);
       drawTrial();
@@ -1359,6 +1550,7 @@
         } else if (k === 'Space' || (/^[1-6]$/.test(k) && +k <= trialRows.length)) {
           if (k !== 'Space') pick = +k;
           pickResult(pick === rewriteNumber);
+          if (k === 'Space' && autoPick() && !wholeOnly) firstPiece();
         } else return;
       }
       else if (phase === 'confirm') {
@@ -1366,11 +1558,8 @@
           resetTrial();
           return;
         }
-        if (k === split) {
-          phase = 'piece';
-          step = 0;
-          buffer = parts[0];
-        }
+        if (k === split || (k === 'Space' && autoPick()))
+          firstPiece();
         else if (k === commit || k === send) {
           wholeOnly = true;
           if (k === send) {
@@ -1419,7 +1608,7 @@
       const active = keys.some(b => b.dataset.key === k && !b.disabled);
       if (!active && k !== profile.keys[4] &&
         !(phase === 'menu' && (['ArrowDown', 'ArrowUp'].includes(k) || /^[1-6]$/.test(k))) &&
-        !(phase === 'confirm' && k === profile.keys[3]))
+        !(phase === 'confirm' && (k === profile.keys[3] || k === profile.keys[1])))
         return;
       e.preventDefault();
       if (!e.repeat)

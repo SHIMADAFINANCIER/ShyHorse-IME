@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -14,9 +15,12 @@ namespace Matou
     internal sealed class SettingsForm : Form
     {
         const string Address = "https://matou.invalid/settings";
-        const string LogoAddress = "https://matou.invalid/logo.png";
+        const string LogoAddress = "https://matou.invalid/assets/ShyHorse.png";
         const string MenuAddress = "https://matou.invalid/menu.png";
         const string LaughAddress = "https://matou.invalid/laugh.png";
+        const string SupportHorseAddress = "https://matou.invalid/shyhorse.gif";
+        const string AlipayAddress = "https://matou.invalid/alipay.jpg";
+        const string WeChatAddress = "https://matou.invalid/wechat.jpg";
         readonly bool tutorial;
         readonly WebView2 browser = new WebView2();
         readonly Label status = new Label();
@@ -24,7 +28,14 @@ namespace Matou
         readonly ProfileStore store;
         readonly Action changed;
         readonly string cache;
+        // Only explicit library actions use the native STA clipboard. Tests
+        // supply a private text buffer and never change the desktop clipboard.
+        internal Func<string> ReadLibraryText = () => Clipboard.GetText(TextDataFormat.UnicodeText);
+        internal Action<string> WriteLibraryText = text => Clipboard.SetText(text, TextDataFormat.UnicodeText);
         bool dirty, loaded;
+        internal bool TutorialReady { get; private set; }
+        internal bool TutorialFailed { get; private set; }
+        internal event Action TutorialShown;
 
         internal SettingsForm(Action changed, bool tutorial = false) : this(changed, tutorial ? null : new ProfileStore(),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatouInput", "WebView2"), tutorial) { }
@@ -74,7 +85,7 @@ namespace Matou
 
         byte[] Page()
         {
-            string css = Encoding.UTF8.GetString(Resource("Settings.css")).Replace("__HORSE_LOGO__", LogoAddress);
+            string css = Encoding.UTF8.GetString(Resource("Settings.css"));
             if (tutorial) css += "\n" + Encoding.UTF8.GetString(Resource("Tutorial.css"));
             string html = Encoding.UTF8.GetString(Resource("Settings.html"))
                 .Replace("/*SETTINGS_CSS*/", css)
@@ -102,22 +113,33 @@ namespace Matou
                 // Intercept every request, including subresources, before network I/O.
                 var page = Page();
                 var logo = Resource("ShyHorse.png");
+                var supportHorse = new Lazy<byte[]>(() => Resource("shyhorse.gif"));
                 web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
                 web.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs args) {
                     bool document = args.Request.Uri == Address && args.Request.Method == "GET" &&
                                     args.ResourceContext == CoreWebView2WebResourceContext.Document;
                     byte[] image = null;
+                    string mime = document ? "text/html; charset=utf-8" : "image/png";
                     if (args.Request.Method == "GET" && args.ResourceContext == CoreWebView2WebResourceContext.Image)
                     {
                         if (args.Request.Uri == LogoAddress) image = logo;
                         else if (tutorial && args.Request.Uri == MenuAddress) image = Resource("TutorialMenu.png");
                         else if (tutorial && args.Request.Uri == LaughAddress) image = Resource("ShyHorseLaugh.png");
+                        else if (!tutorial && args.Request.Uri == SupportHorseAddress)
+                        {
+                            image = supportHorse.Value;
+                            mime = "image/gif";
+                        }
+                        else if (!tutorial && (args.Request.Uri == AlipayAddress || args.Request.Uri == WeChatAddress))
+                        {
+                            image = Resource(args.Request.Uri == AlipayAddress ? "Alipay.jpg" : "WeChat.jpg");
+                            mime = "image/jpeg";
+                        }
                     }
                     if (document || image != null)
                     {
                         var stream = new MemoryStream(image ?? page, false);
-                        string mime = document ? "text/html; charset=utf-8" : "image/png";
                         args.Response = env.CreateWebResourceResponse(stream, 200, "OK",
                             "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
                     }
@@ -128,21 +150,22 @@ namespace Matou
                 web.DownloadStarting += (s,a) => a.Cancel = true;
                 web.PermissionRequested += (s,a) => a.State = CoreWebView2PermissionState.Deny;
                 web.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args) {
-                    if (!args.IsSuccess && !loaded) Fail("设置页面未能载入，请关闭后重试。");
+                    if (!args.IsSuccess && !loaded) Fail(tutorial ? "教程未能载入，请关闭后重试。" : "设置页面未能载入，请关闭后重试。");
                 };
                 web.WebMessageReceived += MessageReceived;
                 web.Navigate(Address);
             }
             catch (WebView2RuntimeNotFoundException)
             {
-                Fail("请安装 Microsoft Edge WebView2 运行时，再打开设置。");
+                Fail("请安装 Microsoft Edge WebView2 运行时，再打开" + (tutorial ? "新手教程。" : "设置。"));
             }
-            catch (Exception ex) { Fail("无法加载设置。\r\n" + ex.Message); }
+            catch (Exception ex) { Fail((tutorial ? "无法加载新手教程。" : "无法加载设置。") + "\r\n" + ex.Message); }
         }
 
         void Fail(string message)
         {
             if (IsDisposed) return;
+            if (tutorial) TutorialFailed = true;
             status.Text = message;
             status.Visible = true;
             status.BringToFront();
@@ -158,6 +181,7 @@ namespace Matou
         sealed class Request
         {
             public string type { get; set; }
+            public int? groupId { get; set; }
             public bool value { get; set; }
             public object profile { get; set; }
             public string id { get; set; }
@@ -165,6 +189,9 @@ namespace Matou
             public string[] texts { get; set; }
             public string[] labels { get; set; }
             public int selected { get; set; }
+            public int autoCount { get; set; }
+            public string autoPreview { get; set; }
+            public bool allowOriginal { get; set; }
             public string phase { get; set; }
             public int index { get; set; }
             public int total { get; set; }
@@ -198,8 +225,28 @@ namespace Matou
                         status.Hide();
                         browser.Focus();
                         break;
+                    case "tutorialReady":
+                        if (tutorial && !TutorialReady && !TutorialFailed)
+                        {
+                            TutorialReady = true;
+                            if (TutorialShown != null) TutorialShown();
+                        }
+                        break;
                     case "closeTutorial":
                         if (tutorial) BeginInvoke(new Action(Close));
+                        break;
+                    case "exportLibrary":
+                        if (tutorial) return;
+                        if (!request.groupId.HasValue || request.groupId.Value < 0)
+                            throw new InvalidDataException("请先选择词库。");
+                        var text = DictionaryTransfer.Export(store.Load(), request.groupId.Value);
+                        WriteLibraryText(text);
+                        Reply(new { type = "libraryCopied" });
+                        break;
+                    case "previewLibrary":
+                        if (tutorial) return;
+                        var plan = DictionaryTransfer.Preview(store.Load(), ReadLibraryText());
+                        Reply(new { type = "libraryPreview", plan });
                         break;
                     case "save":
                         if (tutorial) return;
@@ -221,6 +268,10 @@ namespace Matou
             catch (Exception ex)
             {
                 if (!loaded) Fail("无法读取个人词库，原文件已保留。\r\n" + ex.Message);
+                else if (request != null && (request.type == "previewLibrary" || request.type == "exportLibrary"))
+                    Reply(new { type = "error", message = ex is ExternalException
+                        ? "剪贴板暂时被占用，请稍后重试。"
+                        : ex is InvalidDataException ? ex.Message : "词库传输失败，请检查复制的内容后重试。" });
                 else if (request != null && (request.type == "preview" || request.type == "progress" || request.type == "sample"))
                     Reply(new { type = "preview", id = request.id, image = "" });
                 else Reply(new { type = "error", message = ex.Message });
@@ -238,10 +289,13 @@ namespace Matou
             }
             if (r.raw == null || r.raw.Length > 512 || r.texts == null || r.texts.Length > 6 ||
                 r.labels == null || r.labels.Length != r.texts.Length || r.selected < 0 || r.selected >= r.texts.Length ||
+                r.autoCount < 0 || r.autoCount > 48 ||
+                (r.autoCount > 0 && (String.IsNullOrEmpty(r.autoPreview) || r.autoPreview.Length > 1536)) ||
                 Array.Exists(r.texts, t => t == null || t.Length > 512) ||
                 Array.Exists(r.labels, l => l == null || l.Length > 32))
                 throw new InvalidDataException("无效候选。");
-            return CandidatePreview.Render(r.raw, r.texts, r.labels, r.selected);
+            return CandidatePreview.Render(r.raw, r.texts, r.labels, r.selected, r.autoCount,
+                r.autoCount > 0 ? r.autoPreview : "", r.allowOriginal);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

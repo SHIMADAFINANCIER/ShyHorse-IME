@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -98,10 +99,26 @@ namespace Mafu.Setup
             var start = new ProcessStartInfo(Path.Combine(Root, "MatouCandidates.exe"), "--tutorial") {
                 WorkingDirectory = Root, UseShellExecute = false
             };
-            // The existing tray receives the request via a short-lived second instance.
-            using (var process = Process.Start(start))
-                if (process == null || (process.WaitForExit(300) && process.ExitCode != 0))
-                    throw new InvalidOperationException("无法打开新手教程。");
+            // --tutorial may only forward a request to the existing tray. Its exit
+            // code cannot tell us whether the first page was actually painted.
+            string name;
+            using (var who = WindowsIdentity.GetCurrent())
+                name = @"Local\Matou.Candidates.tutorial-shown." + who.User.Value;
+            using (var shown = new EventWaitHandle(false, EventResetMode.AutoReset, name))
+            {
+                shown.Reset();
+                using (var process = Process.Start(start))
+                {
+                    if (process == null) throw new InvalidOperationException("无法启动新手教程。");
+                    var timer = Stopwatch.StartNew();
+                    while (timer.ElapsedMilliseconds < 15000)
+                    {
+                        if (shown.WaitOne(150)) return;
+                        if (process.HasExited && process.ExitCode != 0) break;
+                    }
+                    throw new InvalidOperationException("未能确认教程已显示。");
+                }
+            }
         }
 
         internal void Remove(bool erase, bool weasel, Action<int,string> onProgress)

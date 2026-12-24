@@ -61,8 +61,27 @@ namespace Matou
                 lines.Contains("W\t你家里人身体健康\t你+里人身体健康\t你\t+\t里人\t身体健康"),
                 "one recommended phrase with four preset segments");
             Check(lines.Contains("N\t2") && store.Load().Contains("\"normalCount\":2"), "normal candidates default to two");
+            Check(store.Load().Contains("\"autoSegment\":true") && !text.Contains("\nA\t"),
+                "automatic segmentation enabled by default without changing legacy snapshot format");
 
             string fixture = Fixture();
+            string original = ProfileCodec.Export(fixture);
+            string disabled = fixture.Insert(1, "\"autoSegment\":false,");
+            string enabled = fixture.Insert(1, "\"autoSegment\":true,");
+            Check(original == ProfileCodec.Export(enabled) && !original.Contains("\nA\t"),
+                "missing autoSegment behaves like true");
+            store.Save(disabled);
+            store.Initialize(true);
+            string off = File.ReadAllText(runtime);
+            Check(store.Load() == disabled && off == original.Replace("N\t2\n", "N\t2\nA\t0\n"),
+                "disabled autoSegment survives upgrade without changing words, cuts or keys");
+            foreach (string invalid in new[] { "null", "0", "1", "\"false\"", "[]", "{}" })
+                Reject(() => store.Save(fixture.Insert(1, "\"autoSegment\":" + invalid + ",")), "invalid autoSegment: " + invalid);
+            Check(File.ReadAllText(json) == disabled && File.ReadAllText(runtime) == off,
+                "invalid autoSegment leaves both snapshots intact");
+            store.Save(enabled);
+            Check(File.ReadAllText(runtime) == original && File.ReadAllText(backup) == disabled,
+                "re-enabling autoSegment removes only its runtime override");
             foreach (int count in Enumerable.Range(1,6))
             {
                 store.Save(fixture.Insert(1, "\"normalCount\":" + count + ","));
@@ -140,6 +159,7 @@ namespace Matou
             var extra = new { word="保留", group=2, py="baoliu", @protected=false, items=new object[0] };
             root["records"] = new object[] { extra, earlier };
             root["normalCount"] = 4;
+            root["autoSegment"] = false;
             var prior = serializer.Serialize(root);
             store.Save(prior);
             Check(store.Load() == prior, "ordinary reads do not change the previous example");
@@ -247,6 +267,7 @@ namespace Matou
             try
             {
                 Run(folder);
+                DictionaryTransferTest.Run();
                 Migration(Path.Combine(folder, "upgrade"), args.Length == 0 ? null : args[0]);
             }
             finally { Directory.Delete(folder, true); }

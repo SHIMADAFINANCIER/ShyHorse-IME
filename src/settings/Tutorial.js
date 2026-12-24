@@ -133,19 +133,18 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     chat.focus({preventScroll:true});
   }
   function configureKeys() {
-    const options = phase === 'menu' ? ['1','2','3'] : ['Tab','Space','Enter'];
+    const options = ['1','Space','Enter'];
     all('.keys button').forEach((b,i) => {
       const k = options[i];
       b.dataset.key = k;
       b.querySelector('kbd').textContent = k === 'Space' ? '空格' : k;
       b.disabled = k !== expected;
       b.classList.toggle('suggest', !b.disabled);
-      b.querySelector('small').textContent = phase === 'menu' ? ['原句','短词','选择替写'][i] :
-        ['填入首段','填入下一段',phase === 'piece' ? '发送本段' : '打开聊天'][i];
+      b.querySelector('small').textContent = ['选原句', phase === 'menu' ? '填入首段' : '填入下一段',
+        phase === 'piece' ? '发送本段' : '打开聊天'][i];
       b.onclick = () => { if (expected === k) act(k); };
     });
-    all('.zone').forEach(b => b.disabled = phase === 'menu' ?
-      b.getAttribute('aria-label') !== '选择' + example[1].join('') : b.getAttribute('aria-label') !== '分段上屏');
+    all('.zone').forEach(b => b.disabled = true);
   }
   function enterSpelling(value) {
     typed = value;
@@ -176,15 +175,14 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     q('.keys').hidden = false;
     const current = parts[index];
     const prompts = {
-      menu: ['3', '按 3 选择「' + example[1].join('') + '」', '选择标有「整句替写」的候选项。'],
-      confirm: ['Tab', '按 Tab 填入第一段「你」', '选好替写后，先按 Tab 开始分段。'],
+      menu: ['Space', '按空格填入第一段「' + current + '」', '已匹配「' + parts.join('｜') + '」，空格直接开始分段。'],
       piece: ['Enter', '按 Enter 发送「' + current + '」', '第 ' + (index + 1) + ' 段，共 ' + parts.length + ' 段。'],
       closed: ['Enter', '再按 Enter 打开聊天框', '接下来要发送「' + current + '」。'],
       opened: ['Space', '按空格填入「' + current + '」', '不用重新输入拼音。']
     };
     if (phase === 'complete') {
       expected = '';
-      instruct('恭喜，你已经学会使用马头输入法！', 'Tab 开始分段。之后每一段都用 Enter 打开聊天、空格填入、Enter 发送。');
+      instruct('恭喜，你已经学会使用马头输入法！', '空格填入首段，Enter 发送。之后每段依次按 Enter、空格、Enter。');
       q('.chat').hidden = q('.keys').hidden = q('[data-skip]').hidden = true;
       q('[data-replay]').hidden = true;
       finish.hidden = false;
@@ -206,11 +204,11 @@ function createTutorial({shell, start, selectRange, showCandidates, hit, close})
     if (!atChat() || phase === 'complete') return;
     if (e.target.closest?.('button') && ['Enter',' '].includes(e.key)) return;
     const k = e.key === ' ' ? 'Space' : e.key;
-    if (k === 'Tab' && (expected !== 'Tab' || e.shiftKey)) return;
+    if (k === 'Tab') return;
     if (phase === 'spelling' && (/^[a-z]$/i.test(k) || k === 'Backspace')) {
       e.preventDefault();
       enterSpelling(k === 'Backspace' ? typed.slice(0,-1) : (typed+k.toLowerCase()).slice(0,48));
-    } else if (['Enter','Space','Tab','Backspace','ArrowUp','ArrowDown'].includes(k) || /^[1-6]$/.test(k)) {
+    } else if (['Enter','Space','Backspace','ArrowUp','ArrowDown'].includes(k) || /^[1-6]$/.test(k)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat && k === expected) act(k);

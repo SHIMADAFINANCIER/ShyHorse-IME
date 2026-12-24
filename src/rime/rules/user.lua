@@ -37,6 +37,7 @@ local function configure_keys(dict)
 end
 bundled.names = {}
 bundled.normal = 2
+bundled.autoSegment = true
 configure_keys(bundled)
 
 local function key_id(code, mask)
@@ -52,7 +53,7 @@ local function key_id(code, mask)
 end
 
 local function new_profile()
-  return {normal=2, names={}, words={}, terms={}, whole={}, splits={}, phrases={}, presets={}}
+  return {normal=2, autoSegment=true, names={}, words={}, terms={}, whole={}, splits={}, phrases={}, presets={}}
 end
 
 local function add_term(dict, source, spelling)
@@ -79,6 +80,9 @@ local function parse_profile(data)
       if not key or utf8.len(key) > 64 then return end
       if kind == 'N' and #cells == 2 and key:match('^[1-6]$') then
         dict.normal = tonumber(key)
+      elseif kind == 'A' and #cells == 2 and key:match('^[01]$') and not seen.autoSegment then
+        seen.autoSegment = true
+        dict.autoSegment = key == '1'
       elseif kind == 'T' and #cells == 3 and value:match('^[a-z]+$') then
         add_term(dict, key, value)
       elseif kind == 'W' and value and utf8.len(value) <= 64 then

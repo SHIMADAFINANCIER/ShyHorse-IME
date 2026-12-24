@@ -24,7 +24,7 @@ namespace Matou
         static string ReleaseNumber()
         {
             var version = typeof(GameCandidates).Assembly.GetName().Version;
-            return version.ToString(version.Build > 0 ? 3 : 2);
+            return version.ToString(version.Build > 0 ? 3 : 2) + " 内测版";
         }
 
         static string Id(string part)
@@ -72,6 +72,13 @@ namespace Matou
                     }
             }
             return 0;
+        }
+
+        internal static void ConfirmTutorial()
+        {
+            EventWaitHandle shown;
+            if (EventWaitHandle.TryOpenExisting(Id("tutorial-shown"), out shown))
+                using (shown) shown.Set();
         }
 
         [STAThread]
@@ -140,11 +147,18 @@ namespace Matou
     internal sealed class CandidateOptions
     {
         internal const int DefaultNormalCount = 2;
+        internal const string SpaceKey = "空格";
         internal int NormalCount = DefaultNormalCount;
+        internal bool AutoSegment = true;
+        internal bool CanAutoSegment
+        {
+            get { return AutoSegment && NormalCount < CandidateMenu.MaxRows && Keys[3] != SpaceKey && Keys[4] != SpaceKey; }
+        }
         internal readonly bool[] General = { true, true, true, true };
         internal readonly string[] Keys = { "Enter", "空格", "Tab", "退格", "Esc", "空格" };
         internal int X = 3, Y = 53;
         internal string ConfirmActions { get { return Keys[0] + " 整句       " + Keys[2] + " 分段"; } }
+        internal string AutoConfirmActions { get { return SpaceKey + " 填入首段       " + Keys[0] + " 整句"; } }
         internal string CancelHint { get { return Keys[3] + "撤销   " + Keys[4] + " 取消"; } }
 
         static JavaScriptSerializer Serializer()
@@ -178,6 +192,8 @@ namespace Matou
             if (data.TryGetValue("normalCount", out value) && value is int &&
                 (int)value >= 1 && (int)value <= CandidateMenu.MaxRows)
                 options.NormalCount = (int)value;
+            if (data.TryGetValue("autoSegment", out value) && value is bool)
+                options.AutoSegment = (bool)value;
             if (data.TryGetValue("general", out value) && value is System.Collections.IList)
             {
                 var flags = (System.Collections.IList)value;
@@ -197,7 +213,7 @@ namespace Matou
                 {
                     var name = keys[i] as string;
                     if (string.IsNullOrWhiteSpace(name)) continue;
-                    options.Keys[i] = name.Replace("Space", "空格").Replace("Backspace", "退格").Replace("Escape", "Esc");
+                    options.Keys[i] = name.Replace("Space", SpaceKey).Replace("Backspace", "退格").Replace("Escape", "Esc");
                 }
             }
             return options;
@@ -224,16 +240,18 @@ namespace Matou
             menu.Items.Insert(0, new ToolStripMenuItem("马头输入法") { ForeColor = Gold, Enabled = false });
             menu.Items.Insert(1, new ToolStripSeparator());
             int em = menu.Font.Height;
+            int width = Math.Max(14 * em, 5 * em + TextRenderer.MeasureText(menu.Items[0].Text, menu.Font).Width +
+                TextRenderer.MeasureText(GameCandidates.Release, menu.Font).Width);
             foreach (ToolStripItem item in menu.Items)
             {
                 if (item is ToolStripSeparator) continue;
                 item.AutoSize = false;
-                item.Size = new Size(14 * em - 2, 2 * em + 4);
+                item.Size = new Size(width - 2, 2 * em + 4);
             }
             // Avoid the default extra column for keyboard shortcuts.
             menu.AutoSize = false;
-            menu.MinimumSize = new Size(14 * em, 0);
-            menu.Size = new Size(14 * em, menu.GetPreferredSize(Size.Empty).Height);
+            menu.MinimumSize = new Size(width, 0);
+            menu.Size = new Size(width, menu.GetPreferredSize(Size.Empty).Height);
         }
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
@@ -325,6 +343,8 @@ namespace Matou
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point origin);
         [StructLayout(LayoutKind.Sequential)]
@@ -359,7 +379,7 @@ namespace Matou
 
         // Share one preview with the tray and Settings. Only one rewrite is
         // available; the remaining slots still display normal selections.
-        internal static CandidateMenu SampleFor(int normalCount)
+        internal static CandidateMenu SampleFor(int normalCount, bool autoSegment = true)
         {
             const string original = "你家里人身体健康";
             const string spelling = "ni jia li ren shen ti jian kang";
@@ -383,6 +403,8 @@ namespace Matou
                 if (!rows.Exists(row => row.Text == prefix))
                     rows.Add(new CandidateRow("P", prefix, string.Join(" ", syllables, n, syllables.Length - n)));
             }
+            if (autoSegment && normalCount < CandidateMenu.MaxRows)
+                return new CandidateMenu(spelling, rows.ToArray(), 4, "你｜+｜里人｜身体健康", true);
             return new CandidateMenu(spelling, rows.ToArray());
         }
 
@@ -479,6 +501,19 @@ namespace Matou
 
         void OpenTutorial() { OpenTool(true); }
 
+        void PresentTutorial()
+        {
+            var form = tutorialForm;
+            if (form == null || form.IsDisposed) return;
+            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+            // A hidden tray process may inherit SW_HIDE for its first window.
+            if (!IsWindowVisible(form.Handle)) ShowWindow(form.Handle, 5); // SW_SHOW
+            form.BringToFront();
+            form.Activate();
+            if (form.TutorialReady && IsWindowVisible(form.Handle) && !IsIconic(form.Handle))
+                GameCandidates.ConfirmTutorial();
+        }
+
         void ReleaseTool(SettingsForm form)
         {
             if (form == settingsForm) settingsForm = null;
@@ -496,16 +531,30 @@ namespace Matou
             {
                 if (current != null && !current.IsDisposed)
                 {
-                    if (current.WindowState == FormWindowState.Minimized)
-                        current.WindowState = FormWindowState.Normal;
-                    current.Activate();
-                    return;
+                    if (guide && !current.TutorialFailed) { PresentTutorial(); return; }
+                    if (!guide)
+                    {
+                        if (current.WindowState == FormWindowState.Minimized)
+                            current.WindowState = FormWindowState.Normal;
+                        current.Activate();
+                        return;
+                    }
+                    // Replace a failed browser without closing the last window
+                    // of a standalone session before the new form is created.
+                    current.FormClosed -= ReleaseClosedTool;
+                    tutorialForm = null;
+                    current.Close();
                 }
                 form = guide ? new SettingsForm(null, true) : new SettingsForm(ReloadOptions);
-                if (guide) tutorialForm = form;
+                if (guide)
+                {
+                    tutorialForm = form;
+                    form.TutorialShown += PresentTutorial;
+                }
                 else settingsForm = form;
-                form.FormClosed += delegate { ReleaseTool(form); };
+                form.FormClosed += ReleaseClosedTool;
                 form.Show();
+                if (guide) PresentTutorial();
             }
             catch (Exception ex)
             {
@@ -514,6 +563,11 @@ namespace Matou
                 if (form != null) form.Dispose();
                 ReleaseTool(form);
             }
+        }
+
+        void ReleaseClosedTool(object sender, FormClosedEventArgs e)
+        {
+            ReleaseTool((SettingsForm)sender);
         }
 
         // Coalesce the latest state of each surface independently. For example,
@@ -568,7 +622,7 @@ namespace Matou
             bool renderProgress = updateProgress && options.General[1] && state != null;
             // Confirmation replaces the menu. Don't wait for the subsequent
             // hide packet if these updates are dispatched on different ticks.
-            if (updateProgress && state != null && state.Phase == "confirm")
+            if (updateProgress && state != null && state.IsConfirmation)
             {
                 renderMenu = false;
                 updateMenu = true;
@@ -642,6 +696,9 @@ namespace Matou
                 case "confirm":
                     return new[] { "待确认   " + state.Total + " 段", state.Text,
                         config.ConfirmActions, config.CancelHint };
+                case "autoConfirm":
+                    return new[] { "待确认   " + state.Total + " 段", state.Text,
+                        config.AutoConfirmActions, config.CancelHint };
                 case "sent":
                     return new[] { "已上屏" + position, "当前   " + state.Text,
                         "下一段   " + state.Detail, "回车发送   " + config.Keys[4] + " 取消" };
@@ -668,7 +725,7 @@ namespace Matou
             preview = true;
             menuAge.Restart();
             previewArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            panel.Present(previewArea, 0, SampleFor(options.NormalCount));
+            panel.Present(previewArea, 0, SampleFor(options.NormalCount, options.CanAutoSegment));
         }
         void HideMenu()
         {
@@ -706,8 +763,9 @@ namespace Matou
                 {
                     panel.Dismiss();
                     string text = options.NormalCount < CandidateMenu.MaxRows ? "你｜+｜里人｜身体健康" : "你家里人｜身体健康";
-                    progress.PresentProgress(previewArea, new[] { "预览 · 待确认", text,
-                        options.ConfirmActions, options.CancelHint });
+                    progress.PresentProgress(previewArea, options.CanAutoSegment
+                        ? Readout(SegmentProgress.Parse("P\tsent\t1\t4\t你\t+"), options)
+                        : new[] { "预览 · 待确认", text, options.ConfirmActions, options.CancelHint });
                 }
                 return;
             }

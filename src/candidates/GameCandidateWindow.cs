@@ -39,16 +39,19 @@ namespace Matou
             }
         }
 
-        internal static byte[] Render(string raw, string[] texts, string[] labels, int selected)
+        internal static byte[] Render(string raw, string[] texts, string[] labels, int selected,
+            int autoCount = 0, string autoPreview = "", bool allowOriginal = false)
         {
             var rows = new CandidateRow[texts.Length];
             for (int i = 0; i < rows.Length; ++i) rows[i] = new CandidateRow(Kind(labels[i]), texts[i], "");
-            return Encode(GameCandidateWindow.Preview(1920, 1080, selected, new CandidateMenu(raw, rows), Options));
+            var page = new CandidateMenu(raw, rows, autoCount, autoPreview, allowOriginal);
+            return Encode(GameCandidateWindow.Preview(1920, 1080, selected, page, Options));
         }
 
         internal static byte[] RenderSample()
         {
-            return Encode(GameCandidateWindow.Preview(1920, 1080, 0, PanelContext.SampleFor(Options.NormalCount), Options));
+            return Encode(GameCandidateWindow.Preview(1920, 1080, 0,
+                PanelContext.SampleFor(Options.NormalCount, Options.CanAutoSegment), Options));
         }
 
         internal static byte[] RenderProgress(string packet)
@@ -155,12 +158,11 @@ namespace Matou
             Displayed = false;
             Forget();
         }
-        // Use physical pixel sizes. On a very short surface, reserve room for
-        // the progress panel under the 63% line when it cannot fit above.
+        // Allow a six-row menu, three-line automatic preview and progress panel.
         private static int RowHeight(int width, int height, float dpi)
         {
             double cap = Math.Max(24, Math.Min(58, 34 + (height - 1440) / 64.0));
-            return Math.Max(18, Math.Min(Math.Min(width / 9, height / 17),
+            return Math.Max(18, Math.Min(Math.Min(width / 9, height / 18),
                 (int)Math.Round(Math.Min(cap, Math.Max(height / 44.0, 28 * dpi / 96.0)))));
         }
 
@@ -174,6 +176,8 @@ namespace Matou
                 return true;
             }
             if (lastMenu == null || lastMenu.Spelling != menu.Spelling ||
+                lastMenu.AutoCount != menu.AutoCount || lastMenu.AutoPreview != menu.AutoPreview ||
+                lastMenu.AllowOriginal != menu.AllowOriginal ||
                 lastMenu.Rows.Length != menu.Rows.Length) return false;
             for (int i = 0; i < menu.Rows.Length; i++)
             {
@@ -211,7 +215,8 @@ namespace Matou
                                            : Render(gameBounds.Width, h, selected, menu, Options);
             Forget();
             frame = next;
-            if (menu != null) lastMenu = new CandidateMenu(menu.Spelling, (CandidateRow[])menu.Rows.Clone());
+            if (menu != null) lastMenu = new CandidateMenu(menu.Spelling, (CandidateRow[])menu.Rows.Clone(),
+                menu.AutoCount, menu.AutoPreview, menu.AllowOriginal);
             if (progress != null) lastProgress = (string[])progress.Clone();
             lastIndex = selected;
             lastBounds = gameBounds;
@@ -238,11 +243,13 @@ namespace Matou
         {
             int gap = h / 3;
             int fullHeight = h * 5 / 4 + 2 * (h / 8) + 6 * h + gap;
+            // Keep the top stable when a match appears or a manual choice hides it.
+            if (options.CanAutoSegment) fullHeight += 3 * h;
             int x = (bounds.Width - image.Width) * options.X / 100;
             int y = (bounds.Height - fullHeight) * options.Y / 100;
             int above = 6 * h + gap;
             // Leave room for a possible seventh row from an older IME session.
-            int below = y + fullHeight + h + gap;
+            int below = y + fullHeight + (options.CanAutoSegment ? 0 : h) + gap;
             if (y < above && below + 6 * h > bounds.Height) y = above;
             if (progress) y = y >= above ? y - above : below;
             y = Math.Max(0, Math.Min(bounds.Height - image.Height, y));
@@ -377,7 +384,8 @@ namespace Matou
             int width = Math.Min(screenWidth - 12, h * 11);
             int pad = h * 2 / 5, header = h * 5 / 4, footer = h * 5, height = h * 6;
             int length = width - 2 * pad;
-            bool confirm = rows[2] == options.ConfirmActions;
+            bool automatic = rows[2] == options.AutoConfirmActions;
+            bool confirm = automatic || rows[2] == options.ConfirmActions;
             var image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(image))
             using (var main = Face(h, .58, true))
@@ -391,6 +399,16 @@ namespace Matou
                     Write(g, rows[1], main, new Rectangle(pad, header, length, h), Paper, TextFormatFlags.HorizontalCenter);
                     string[] keys = { options.Keys[2], options.Keys[1], options.Keys[0] };
                     string[] actions = { "分段上屏", "整句上屏", "整句上屏并回车" };
+                    int active = 0;
+                    if (automatic)
+                    {
+                        if (keys[0] != CandidateOptions.SpaceKey)
+                        {
+                            active = 1;
+                            keys[1] = CandidateOptions.SpaceKey;
+                        }
+                        actions[active] = "填入首段";
+                    }
                     int keyWidth = h * 8 / 5;
                     foreach (string label in keys) keyWidth = Math.Max(keyWidth, Measure(g, label, hint) + h / 3);
                     keyWidth = Math.Min(keyWidth, length / 2);
@@ -399,7 +417,7 @@ namespace Matou
                     {
                         int y = header + h + i * h * 9 / 10;
                         var rect = new Rectangle(pad, y, length, h * 4 / 5);
-                        if (i == 0) Selection(g, rect, h); else g.FillRectangle(fill, rect);
+                        if (i == active) Selection(g, rect, h); else g.FillRectangle(fill, rect);
                         var key = new Rectangle(pad + h / 4, y + h / 10, keyWidth, rect.Height - h / 5);
                         g.DrawRectangle(line, key);
                         Write(g, keys[i], hint, key, Gold, TextFormatFlags.HorizontalCenter);
@@ -477,6 +495,29 @@ namespace Matou
             return row.Kind == "S" || row.Kind == "F" || row.Kind == "R";
         }
 
+        // Only the engine can decide whether Space still has an automatic target.
+        // Keep these three rows below the existing candidate hit areas.
+        private static void AutomaticPreview(Graphics g, int width, int y, int h, CandidateMenu menu)
+        {
+            int pad = h * 2 / 5, length = width - 2 * pad;
+            bool segmented = menu.AutoCount > 1;
+            using (var text = Face(h, .54, true))
+            using (var hint = Face(h, .43, false))
+            using (var section = new SolidBrush(Color.FromArgb(9,36,47)))
+            using (var line = new Pen(Rule))
+            {
+                g.FillRectangle(section, 1, y, width - 2, h * 2);
+                g.DrawLine(line, pad, y, width - pad, y);
+                Write(g, segmented ? "自动分段 · 共 " + menu.AutoCount + " 段" : "自动替写 · 整句",
+                    hint, new Rectangle(pad, y, length, h), Gold);
+                Write(g, menu.AutoPreview, text, new Rectangle(pad, y + h, length, h), Paper);
+                var action = new Rectangle(pad, y + 2 * h, length, h);
+                Write(g, CandidateOptions.SpaceKey + (segmented ? "  填入首段" : "  填入替写"),
+                    hint, action, Color.FromArgb(111,232,223));
+                if (menu.AllowOriginal) Write(g, "1  选原句", hint, action, Muted, TextFormatFlags.Right);
+            }
+        }
+
         private static Bitmap Render(int screenWidth, int h, int selected, CandidateMenu menu, CandidateOptions options)
         {
             CandidateRow[] rows = menu.Rows;
@@ -502,6 +543,8 @@ namespace Matou
                 using (var measure = Graphics.FromImage(sample))
                 {
                     width = Math.Max(width, Measure(measure, heading, active) + h * 3);
+                    if (menu.AutoCount > 0)
+                        width = Math.Max(width, Measure(measure, menu.AutoPreview, active) + 2 * pad);
                     for (int i = 0; i < rows.Length; i++)
                     {
                         CandidateRow row = rows[i];
@@ -514,7 +557,8 @@ namespace Matou
                 }
                 width = Math.Min(width, limit);
                 int inset = h / 8, gap = split > 0 ? h / 3 : 0;
-                int height = header + 2 * inset + rows.Length * h + gap;
+                int baseHeight = header + 2 * inset + rows.Length * h + gap;
+                int height = baseHeight + (menu.AutoCount > 0 ? 3 * h : 0);
                 var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
                 using (var g = Graphics.FromImage(bitmap))
                 {
@@ -557,6 +601,7 @@ namespace Matou
                         if (options.General[3] && end - tail >= h)
                             Write(g, row.Tail, hint, new Rectangle(tail, y, end - tail, h), Color.FromArgb(145,165,170));
                     }
+                    if (menu.AutoCount > 0) AutomaticPreview(g, width, baseHeight, h, menu);
                 }
                 return bitmap;
             }

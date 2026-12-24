@@ -197,7 +197,7 @@ internal static class RimeTest
         var items = MenuTexts(id, false);
         int slot = Array.IndexOf(items, text);
         Require(slot >= 0 && slot < 6, "Missing '" + text + "' in: " + string.Join(", ", items));
-        SegmentKey(id, '1' + slot);  // Even the final choice waits for Enter or Tab.
+        SegmentKey(id, '1' + slot);  // Explicit selection in a draft does not commit yet.
     }
     private static void PrepareSegments(IntPtr id)
     {
@@ -215,6 +215,20 @@ internal static class RimeTest
         bool handled = RimeProcessKey(id, ' ', 0) != 0;
         Require(TakeCommit(id) == (handled ? " " : "") && MenuTexts(id, false).Length == 0,
                 "Unexpected pending segment or swallowed Space.");
+    }
+    // Each Space commits at most one piece. A physical Return must be passed
+    // through to the host; reopening game chat may or may not deliver another.
+    private static void CheckPieces(IntPtr id, int firstKey, bool reopen, params string[] pieces)
+    {
+        for (int i = 0; i < pieces.Length; i++)
+        {
+            if (i > 0 && reopen) SegmentKey(id, Return);
+            SegmentKey(id, i == 0 ? firstKey : ' ', pieces[i]);
+            Require(MenuTexts(id, false).Length == 0, "Candidate menu left open after " + pieces[i]);
+            if (i + 1 < pieces.Length) SegmentKey(id, ' '); // A held key must not skip a piece.
+            SegmentKey(id, Return);
+        }
+        CheckIdleSpace(id);
     }
     private static void CheckLayout(IntPtr id, string client)
     {
@@ -240,14 +254,12 @@ internal static class RimeTest
             SegmentKey(id, '7');
             Require(MenuTexts(id, false).SequenceEqual(tail), "Unused key 7 changed the pending menu.");
             SegmentKey(id, '1');
-            if (i == 5)
+            if (i == 1) // Only original words: Space keeps the usual whole commit.
             {
-                SegmentKey(id, Tab, expected[i]);
-                SegmentKey(id, Return);
-                SegmentKey(id, ' ', "没闪");
+                SegmentKey(id, ' ', "下路没闪");
+                CheckIdleSpace(id);
             }
-            else SegmentKey(id, ' ', expected[i] + "没闪");
-            CheckIdleSpace(id);
+            else CheckPieces(id, i == 5 ? Tab : ' ', false, expected[i], "没闪");
         }
         // Keep both normal slots on the last single syllable as well.
         Spell(id, "shan");
@@ -260,7 +272,7 @@ internal static class RimeTest
         Require(last.Length >= 4 && last[0] == "闪" && last[1] == nativeShan &&
                 last[2] == "门人" && last[3] == "⚡", "Bad final syllable layout: " + string.Join(", ", last));
         SegmentKey(id, '4');
-        SegmentKey(id, ' ', "下路没⚡");
+        CheckPieces(id, ' ', false, "下路", "没", "⚡");
 
         Spell(id, "nizhencai");
         var second = MenuTexts(id, false, 2);
@@ -277,7 +289,7 @@ internal static class RimeTest
                 "Expected four prefix choices: " + string.Join(", ", partials));
         SegmentKey(id, '5');
         Pick(id, "插眼");
-        SegmentKey(id, ' ', "BOT插眼");
+        CheckPieces(id, ' ', false, "BOT", "插眼");
         Spell(id, "xialu");
         var wholes = MenuTexts(id, false, 2);
         Require(wholes.SequenceEqual(new[] { "下路", "下", "下鹿", "夏路", "⬇️路", "下🦌" }),
@@ -421,9 +433,12 @@ internal static class RimeTest
                 if (n < 6)
                 {
                     SegmentKey(id, '1' + n, segments ? "" : "改甲");
-                    if (segments) SegmentKey(id, ' ', "改甲");
+                    if (segments) CheckPieces(id, ' ', false, "改", "甲");
                 }
                 else SegmentKey(id, '1', "你好");
+                Spell(id, "nihao");
+                if (segments && n < 6) CheckPieces(id, ' ', false, "改", "甲");
+                else SegmentKey(id, ' ', "你好");
                 Spell(id, "ni");
                 var first = MenuTexts(id, false, n, 6 - n);
                 SegmentKey(id, 0xff56);
@@ -448,6 +463,83 @@ internal static class RimeTest
         }
         Console.WriteLine("PASS 1+5 through 6+0, rewrite caps, sparse lists, paging, presets and aliases in three clients");
     }
+    private static void CheckAutoSpace(IntPtr id, string path)
+    {
+        var utf8 = new UTF8Encoding(false);
+        const string rows = "T\t你好\tnihao\nW\t你好\t您好\t您\t好\nW\t你好\t问好\n" +
+                            "T\t再见\tzaijian\nW\t再见\t回头见\n";
+        RimeSetProperty(id, "client_app", "League of Legends.exe");
+        File.WriteAllText(path, "MATOU1\nA\t1\n" + rows, utf8);
+        Spell(id, "zaijian");
+        SegmentKey(id, ' ', "回头见"); // One piece needs neither a queue nor a confirmation.
+        CheckIdleSpace(id);
+
+        Spell(id, "nihao");
+        Require(MenuTexts(id, false).Take(4).SequenceEqual(new[] { "你好", "你", "您好", "问好" }),
+                "Unexpected Space test candidate order.");
+        CheckPieces(id, ' ', true, "您", "好");
+        Spell(id, "nihao");
+        SegmentKey(id, 0xff54);
+        SegmentKey(id, 0xff52);
+        SegmentKey(id, ' ', "你好"); // Going back to the first row is an explicit selection.
+        Spell(id, "nihao");
+        CheckPieces(id, ' ', true, "您", "好"); // No stale manual override.
+        Spell(id, "nihao");
+        SegmentKey(id, '1', "你好");
+        Spell(id, "nihao");
+        for (int i = 0; i < 3; ++i) SegmentKey(id, 0xff54); // Explicitly highlight 4, not the first rewrite.
+        SegmentKey(id, ' ', "问好");
+        CheckIdleSpace(id);
+        Spell(id, "nihao");
+        SegmentKey(id, 0xff54); // Select the ordinary prefix, preserving the second syllable.
+        SegmentKey(id, ' ');
+        Pick(id, "好");
+        SegmentKey(id, ' ', "你好");
+        CheckIdleSpace(id);
+
+        File.WriteAllText(path, "MATOU1\nA\t0\n" + rows, utf8);
+        Spell(id, "nihao");
+        SegmentKey(id, ' ', "你好");
+        Spell(id, "nihao");
+        SegmentKey(id, '3');
+        SegmentKey(id, ' ', "您好");
+        CheckIdleSpace(id);
+        Spell(id, "nihao");
+        SegmentKey(id, '3');
+        CheckPieces(id, Tab, true, "您", "好");
+        Console.WriteLine("PASS automatic Space, single-piece rewrite, manual selection priority and opt-out");
+
+        // Only the middle word has a preset. Keep each untouched span once.
+        File.WriteAllText(path, "MATOU1\n" + rows + "T\t先说你好呀\txianshuonihaoya\nW\t好\t赞\n", utf8);
+        Spell(id, "xianshuonihaoya");
+        Require(MenuTexts(id, false).Contains("先说您好呀"), "No combined rewrite for the middle word.");
+        CheckPieces(id, ' ', true, "先说", "您", "好", "呀");
+        Spell(id, "xianshuonihaoya");
+        SegmentKey(id, ' ', "先说");
+        SegmentKey(id, Return);
+        SegmentKey(id, Escape);
+        CheckIdleSpace(id);
+
+        // Selecting an ordinary prefix does not discard it when the remaining
+        // word has a rewrite. Undoing that rewrite must restore normal Space.
+        Spell(id, "nihao");
+        Pick(id, "你");
+        CheckPieces(id, ' ', false, "你", "赞");
+        Spell(id, "nihao");
+        Pick(id, "你");
+        Pick(id, "赞");
+        SegmentKey(id, Back);
+        Pick(id, "好");
+        SegmentKey(id, ' ', "你好");
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS nested preset, unchanged surrounding text, cancel and undo to ordinary Space");
+        // A single rewrite slot must still offer the full result, not just "您好".
+        File.WriteAllText(path, "MATOU1\nN\t5\nT\t你好世界\tnihaoshijie\n" + rows +
+            "W\t世界\t朋友\t朋\t友\n", utf8);
+        Spell(id, "nihaoshijie");
+        Require(MenuTexts(id, false).Contains("您好朋友"), "Complete result was crowded out by a prefix.");
+        CheckPieces(id, ' ', true, "您", "好", "朋", "友");
+    }
 #if RECOMMENDED
     private static void CheckSingleRecommendation(IntPtr id)
     {
@@ -458,26 +550,28 @@ internal static class RimeTest
         Require(items.Length == 6 && items[0] == "你家里人身体健康" && items[2] == rewrite &&
                 items.Distinct().Count() == 6, "Wrong recommended rule: " + string.Join(", ", items));
         SegmentKey(id, '1', items[0]);
-        Spell(id, spelling);
-        SegmentKey(id, '3');
-        Require(MenuTexts(id, false).SequenceEqual(new[] { rewrite }), "Missing four-piece confirmation.");
-        SegmentKey(id, ' ', rewrite);
         foreach (var app in new[] { "League of Legends.exe", "notepad.exe" })
         {
             RimeSetProperty(id, "client_app", app);
+            bool reopen = app != "notepad.exe";
+            Spell(id, spelling);
+            CheckPieces(id, ' ', reopen, "你", "+", "里人", "身体健康");
+            foreach (int key in new[] { (int)' ', Tab })
+            {
+                Spell(id, spelling);
+                SegmentKey(id, '3');
+                Require(MenuTexts(id, false).SequenceEqual(new[] { rewrite }), "Missing four-piece confirmation.");
+                CheckPieces(id, key, reopen, "你", "+", "里人", "身体健康");
+            }
             Spell(id, spelling);
             SegmentKey(id, '3');
-            SegmentKey(id, Tab, "你");
-            foreach (var part in new[] { "+", "里人", "身体健康" })
-            {
-                SegmentKey(id, Return);
-                if (app != "notepad.exe") SegmentKey(id, Return); // reopen chat
-                SegmentKey(id, ' ', part);
-            }
-            SegmentKey(id, Return);
+            SegmentKey(id, Return, rewrite);
+            Spell(id, spelling);
+            SegmentKey(id, ' ', "你");
+            SegmentKey(id, Escape);
             CheckIdleSpace(id);
         }
-        Console.WriteLine("PASS original, whole rewrite and four preset pieces in game and Notepad");
+        Console.WriteLine("PASS direct Space, 3+Space, 3+Tab, whole Return and Escape in game and Notepad");
         Spell(id, "xialumeishan");
         MenuTexts(id, false, 6, 0);
         SegmentKey(id, Escape);
@@ -568,7 +662,7 @@ internal static class RimeTest
         }
         finally { if (other != IntPtr.Zero) RimeDestroySession(other); }
         SegmentKey(id, '3');
-        SegmentKey(id, ' ', "糙米M");
+        CheckPieces(id, ' ', false, "糙", "米", "M");
         Spell(id, "nima");
         var protectedMenu = MenuTexts(id, false, 6);
         Require(!protectedMenu.Contains("糙米M") && !protectedMenu.Contains("自订前缀"),
@@ -615,6 +709,7 @@ internal static class RimeTest
         SegmentKey(id, '3', "XYZM");
         Require(MenuTexts(id, false).Length == 0, "A preset opened outside supported clients.");
         Console.WriteLine("PASS personal terms, ordered rewrites, preset pieces, custom keys, protection and hot reload");
+        CheckAutoSpace(id, path);
         CheckRatios(id, path);
 #if RECOMMENDED
         // Keep the editor's JSON and backup separate from the synthetic test

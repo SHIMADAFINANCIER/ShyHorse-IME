@@ -8,10 +8,11 @@ namespace Mafu.Setup
 {
     // Pose 0 is the original badge. The four drawn in-betweens move the
     // muzzle, eyes and jaw to the low-camera laughing pose (5) and back.
-    // Use elapsed time, not timer ticks: a slow paint must not add a loop.
+    // Only the two nods repeat. The entrance and slogan use the full elapsed time.
     internal sealed class WelcomeMotion : IDisposable
     {
         internal const int Entrance = 640, Beat = 680, Duration = Entrance + 2 * Beat;
+        internal const int Pause = 1600, Cycle = 2 * Beat + Pause;
         internal const string LeftLine = "马虽羞涩", RightLine = "言语犀利";
         const int Rise = 88;
         readonly Bitmap[] poses = new Bitmap[6];
@@ -31,9 +32,21 @@ namespace Mafu.Setup
             internal float Opacity;
         }
 
+        static int CycleTime(long milliseconds)
+        {
+            return (int)((milliseconds - Entrance) % Cycle);
+        }
+
+        // Let the timer sleep after the resting pose has been painted.
+        internal static int PauseRemaining(long milliseconds)
+        {
+            if (milliseconds < Duration) return 0;
+            int phase = CycleTime(milliseconds);
+            return phase < 2 * Beat ? 0 : Cycle - phase;
+        }
+
         internal static Frame At(long milliseconds)
         {
-            if (milliseconds >= Duration) return new Frame { Opacity = 1 };
             if (milliseconds < Entrance)
             {
                 double t = Math.Max(0, milliseconds) / (double)Entrance;
@@ -43,7 +56,9 @@ namespace Mafu.Setup
                     Opacity = (float)(fade * fade * (3 - 2 * fade))
                 };
             }
-            int local = (int)(milliseconds - Entrance) % Beat;
+            int phase = CycleTime(milliseconds);
+            if (phase >= 2 * Beat) return new Frame { Opacity = 1 };
+            int local = phase % Beat;
             // Anticipation, a quick laugh, a held peak, then a softer return.
             double lift = local < Rise ? 0 : local < 300 ? (local - Rise) / (300.0 - Rise) :
                           local < 378 ? 1 : Math.Max(0, (612.0 - local) / (612 - 378));

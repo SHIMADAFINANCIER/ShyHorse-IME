@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Mafu.Setup;
 
@@ -200,7 +201,21 @@ internal static class WizardTest
             last = current;
         }
         Require(peaks == 2 && last.Left == 0 && last.Drop == 0 && last.Pose == 0 &&
-                last.Opacity == 1 && WelcomeMotion.At(15000).Pose == 0, "Exactly two laughs then a still logo");
+                last.Opacity == 1 && WelcomeMotion.PauseRemaining(WelcomeMotion.Duration) == WelcomeMotion.Pause,
+                "First two laughs must end in a pause");
+        for (int cycle = 1; cycle <= 3; ++cycle)
+        {
+            long start = WelcomeMotion.Entrance + cycle * WelcomeMotion.Cycle;
+            Require(WelcomeMotion.At(start-1).Pose == 0 && WelcomeMotion.PauseRemaining(start-1) == 1 &&
+                    WelcomeMotion.PauseRemaining(start) == 0, "Incorrect loop boundary");
+            for (int t=0; t < WelcomeMotion.Cycle; t+=10)
+            {
+                var f = WelcomeMotion.At(start+t);
+                var baseline = WelcomeMotion.At(WelcomeMotion.Entrance+t);
+                Require(f.Opacity == 1 && f.Left == 0 && f.Pose == baseline.Pose && f.Drop == baseline.Drop,
+                    "Laugh must loop in place without replaying the entrance");
+            }
+        }
         long now = 0;
         using (var form = new WizardForm(false, delegate { return now; }))
         {
@@ -212,11 +227,13 @@ internal static class WizardTest
             }
             now = WelcomeMotion.Entrance + 330;
             Capture(form, "install-laugh");
+            now += WelcomeMotion.Cycle;
+            Capture(form, "install-laugh-repeat");
             Acknowledge(form, null);
             Click(form, "下一步");
             Require(form.Page == WizardForm.Step.Options, "Animation blocked navigation");
         }
-        Console.WriteLine("PASS left-to-center fade, two nods, final badge and immediate navigation");
+        Console.WriteLine("PASS single entrance, looping two nods, pause and immediate navigation");
     }
 
     static void Journey(bool remove, bool upgrade)
@@ -227,7 +244,7 @@ internal static class WizardTest
         {
             int runs = 0, tutorials = 0;
             form.Initialize(remove || upgrade ? "0.6" : "", true, upgrade, true, "");
-            form.OpenTutorial = delegate { ++tutorials; };
+            form.OpenTutorial = delegate { ++tutorials; return Task.FromResult(true); };
             form.Apply = delegate(WizardOptions choices, Action<int,string> progress) {
                 Interlocked.Increment(ref runs);
                 progress(47, "正在检查输入法…");
@@ -271,6 +288,9 @@ internal static class WizardTest
                 var pack = Find<CheckBox>(form, "安装推荐词库");
                 var startup = Find<CheckBox>(form, "登录 Windows 时启动对局候选窗");
                 Require(pack.Checked && startup.Checked, "fresh defaults");
+                Require(startup.AccessibleDescription.StartsWith("推荐") &&
+                        startup.AccessibleDescription.Contains("影响对局候选窗的正常使用") &&
+                        !pack.AccessibleDescription.StartsWith("推荐"), "startup recommendation missing or misplaced");
                 pack.Checked = false;
                 startup.Checked = false;
             }
@@ -295,6 +315,8 @@ internal static class WizardTest
                 }
                 Require(form.Page == WizardForm.Step.Working && Find<Label>(form, "正在检查输入法…") != null,
                     "progress notification missing");
+                Require((Find<Label>(form, "如弹出权限请求，请核对程序名称后点击「确定」或「是」。") != null) == !remove,
+                    "authorization note missing or on wrong page");
                 Capture(form, prefix + "-working");
             }
             finally { release.Set(); }
@@ -323,7 +345,8 @@ internal static class WizardTest
             form.Initialize(upgrade ? "0.7" : "", true, false, false, "");
             if (action != "elevated") form.OpenTutorial = delegate {
                 ++opened;
-                if (action == "launch-error") throw new InvalidOperationException();
+                if (action == "launch-error" && opened == 1) throw new InvalidOperationException();
+                return Task.FromResult(true);
             };
             form.Apply = delegate {
                 if (action == "upgrade-error") throw new InvalidOperationException("模拟升级失败");
@@ -357,14 +380,35 @@ internal static class WizardTest
                 if (action == "launch-error")
                 {
                     Require(form.Page == WizardForm.Step.Done && form.ExitCode == 0 &&
-                        Find<CheckBox>(form, TutorialText) == null, "tutorial failure changed installation status");
+                        option.Enabled && Find<Button>(form, "重试") != null, "tutorial failure changed installation status");
                     Capture(form, "tutorial-unavailable");
-                    Click(form, "完成");
+                    option.Checked = false;
+                    Require(Find<Button>(form, "完成") != null, "cannot bypass a failed tutorial");
+                    option.Checked = true;
+                    Click(form, "重试");
                 }
             }
-            Require(opened == (action == "opt-in" || action == "launch-error" ? 1 : 0), "wrong launch count: " + action);
+            Require(opened == (action == "launch-error" ? 2 : action == "opt-in" ? 1 : 0), "wrong launch count: " + action);
         }
-        Console.WriteLine("PASS tutorial defaults, opt-in/out, close, Escape, elevated fallback and failures");
+        using (var form = new WizardForm(false))
+        {
+            var acknowledgement = new TaskCompletionSource<bool>();
+            form.Initialize("", true, false, false, "");
+            form.OpenTutorial = () => acknowledgement.Task;
+            form.Apply = delegate { };
+            Acknowledge(form, null);
+            Click(form, "下一步");
+            Click(form, "下一步");
+            Click(form, "开始安装");
+            Wait(form);
+            Click(form, "完成");
+            Require(!form.IsDisposed && !Find<Button>(form, "正在打开…").Enabled,
+                "wizard closed before tutorial acknowledgement");
+            acknowledgement.SetResult(true);
+            Application.DoEvents();
+            Require(form.IsDisposed, "wizard stayed open after tutorial acknowledgement");
+        }
+        Console.WriteLine("PASS tutorial defaults, opt-in/out, close, Escape, elevated fallback, acknowledgement and retry");
     }
 
     static void Safeguards()
@@ -388,7 +432,7 @@ internal static class WizardTest
             Click(form, "下一步");
             Require(Find<Label>(form, "下载并安装 0.18.0") != null, "missing host was not disclosed");
             int tutorials = 0;
-            form.OpenTutorial = delegate { ++tutorials; };
+            form.OpenTutorial = delegate { ++tutorials; return Task.FromResult(true); };
             form.Apply = delegate { throw new InvalidOperationException("模拟失败"); };
             Click(form, "开始安装");
             Wait(form);
@@ -482,12 +526,27 @@ internal static class WizardTest
             if (args.Length >= 1) snapshots = Path.GetFullPath(args[0]);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Animation(args.Length == 2 && args[1] == "--frames");
-            Journey(false, false);
-            Journey(false, true);
-            Journey(true, false);
-            TutorialChoices();
-            Safeguards();
+            // Use the same UI synchronization context as the installer, including
+            // across windows that are closed while awaiting tutorial startup.
+            Exception failure = null;
+            EventHandler run = null;
+            run = delegate {
+                Application.Idle -= run;
+                try
+                {
+                    Animation(args.Length == 2 && args[1] == "--frames");
+                    Journey(false, false);
+                    Journey(false, true);
+                    Journey(true, false);
+                    TutorialChoices();
+                    Safeguards();
+                }
+                catch (Exception ex) { failure = ex; }
+                finally { Application.ExitThread(); }
+            };
+            Application.Idle += run;
+            Application.Run();
+            if (failure != null) throw new InvalidOperationException("Wizard UI check failed", failure);
             Package("installer/马头输入法.txt", false);
             Package("nested/../invalid.txt", true);
             Package("invalid:stream", true);

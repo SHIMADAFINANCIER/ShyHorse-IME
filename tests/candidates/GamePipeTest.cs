@@ -252,7 +252,7 @@ internal static class GamePipeTest
         Pick(first, "下鹿");
         ExpectProgress("pick", 1, "meishan", "下鹿");
         Pick(CheckMenu("Remaining spelling"), "没闪");
-        ExpectProgress("confirm", 2, "下鹿｜没闪", "下鹿没闪");
+        ExpectProgress("autoConfirm", 2, "下鹿｜没闪", "下鹿没闪");
         // Confirmation replaces the game menu, even if the native preedit still exists.
         WaitForMenu("Confirmation", -1, new string[0]);
     }
@@ -294,10 +294,17 @@ internal static class GamePipeTest
                     "Unexpected remaining menu: " + string.Join(", ", rest));
             RequireMetadata(pair.Prefix + " mei shan", "WPRSRS", "shan");
             Pick(rest, pair.Ending);
-            ExpectProgress("confirm", 2, pair.Prefix + "｜" + pair.Ending, pair.Prefix + pair.Ending);
-            Press(' ');
-            Require(TakeCommit() == pair.Prefix + pair.Ending, "Space did not commit the chosen text.");
-            ExpectProgress(null);
+            bool rewritten = pair.Prefix != "下路" || pair.Ending != "没闪";
+            ExpectProgress(rewritten ? "autoConfirm" : "confirm", 2,
+                pair.Prefix + "｜" + pair.Ending, pair.Prefix + pair.Ending);
+            if (rewritten)
+                CheckQueue(new[] { pair.Prefix, pair.Ending }, ' ');
+            else
+            {
+                Press(' ');
+                Require(TakeCommit() == pair.Prefix + pair.Ending, "Space changed an all-normal selection.");
+                ExpectProgress(null);
+            }
             CheckMenu("Confirmed via Space");
         }
         Console.WriteLine("PASS 2+4 mixed display metadata, whole keys 1/3/5 and prefix keys 2/4/6");
@@ -376,6 +383,18 @@ internal static class GamePipeTest
         var rich = CandidateMenu.Parse(sample, out index);
         Require(rich != null && index == 0 && rich.Spelling == "xia lu" &&
                 rich.Rows[0].Kind == "W" && rich.Rows[0].Tail == "", "Empty final tail was dropped.");
+        Require(rich.AutoCount == 0, "Legacy menu suggested an automatic split.");
+        const string automatic = "A\t0\txia lu\t2\t下｜鹿\t1\tW\t下路\t\tF\t下鹿\t";
+        var preview = CandidateMenu.Parse(automatic, out index);
+        Require(preview != null && index == 0 && preview.AutoCount == 2 && preview.AllowOriginal &&
+                preview.AutoPreview == "下｜鹿" && preview.Rows.Length == 2 && preview.Rows[1].Text == "下鹿",
+                "Invalid automatic menu or candidate offset.");
+        var mixed = CandidateMenu.Parse(automatic.Replace("\t1\tW", "\t0\tW"), out index);
+        Require(mixed != null && !mixed.AllowOriginal, "Original shortcut exposed after a partial choice.");
+        var confirm = SegmentProgress.Parse("P\tautoConfirm\t2\t2\t下｜鹿\t下鹿");
+        Require(confirm != null && confirm.Phase == "autoConfirm" && confirm.Index == 2 &&
+                SegmentProgress.Parse("P\tautoConfirm\t1\t2\t下｜鹿\t下鹿") == null,
+                "Invalid automatic confirmation phase or index.");
         var old = CandidateMenu.Parse("M\t6\t一\t二\t三\t四\t五\t六\t七", out index);
         Require(old != null && index == 6 && old.Rows.Length == 7 &&
                 old.Rows.All(r => r.Kind == "N" && r.Tail == ""), "Incompatible legacy menu.");
@@ -384,15 +403,40 @@ internal static class GamePipeTest
             "V\t0\txia\tN\t\t", "V\t0\txia\tS\t下\tlu\u2028", "V\t0\txia\r\tW\t下\t",
             sample + new string('a', 513), "V\t0\t" + new string('a', 513) + "\tN\t下\t",
             "V\t0\txia\tN\t" + new string('a', 1537) + "\t",
-            sample + string.Concat(Enumerable.Repeat("\tN\t下\t", 6)), sample + "\t"
+            sample + string.Concat(Enumerable.Repeat("\tN\t下\t", 6)), sample + "\t",
+            automatic.Replace("\t2\t", "\t49\t"), automatic.Replace("\t1\tW", "\t2\tW"),
+            automatic.Replace("下｜鹿", ""), automatic.Replace("下｜鹿", "下\r鹿"),
+            automatic.Substring(0, automatic.Length-1)
         })
             Require(CandidateMenu.Parse(invalid, out index) == null, "Accepted malformed menu.");
         Console.WriteLine("PASS bounded rich packets, empty tail, legacy fallback and invalid data");
     }
+    static void CheckQueue(string[] parts, int firstKey)
+    {
+        const int Return = 0xff0d;
+        for (int i = 0; i < parts.Length; ++i)
+        {
+            Press(i == 0 ? firstKey : ' ');
+            Require(TakeCommit() == parts[i], "Segment " + (i+1) + " did not match the preview: " + parts[i]);
+            bool last = i+1 == parts.Length;
+            ExpectProgress(last ? "done" : "sent", i+1, parts[i], last ? "" : parts[i+1], parts.Length);
+            Require(CheckMenu("Segment submitted").Length == 0, "Menu remained after a segment.");
+            Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
+                "Sending a segment should pass Enter through without extra text.");
+            if (last) break;
+            ExpectProgress("ready", i+2, parts[i+1], "", parts.Length);
+            Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
+                "Reopening chat should not insert the next segment.");
+        }
+    }
+
     static void CheckNormalCounts(string channel, string user)
     {
         const string source = "你家里人身体健康", rewrite = "你+里人身体健康";
         const string raw = "nijialirenshentijiankang";
+        var parts = new[] { "你", "+", "里人", "身体健康" };
+        string preview = string.Join("｜", parts);
+        const string entry = "T\t" + source + "\t" + raw + "\nW\t" + source + "\t" + rewrite;
         var file = Path.Combine(user, "matou-user.tsv");
         Require(!File.Exists(file), "Expected an isolated, empty user profile.");
         RimeSetProperty(session, "client_type", "tsf");
@@ -408,8 +452,7 @@ internal static class GamePipeTest
                 if (mode >= 0)
                 {
                     string pref = mode == 0 ? "" : "N\t" + count + "\n";
-                    File.WriteAllText(file, "MATOU1\n" + pref + "T\t" + source + "\t" + raw +
-                        "\nW\t" + source + "\t" + rewrite + "\n", new UTF8Encoding(false));
+                    File.WriteAllText(file, "MATOU1\n" + pref + entry + "\n", new UTF8Encoding(false));
                 }
                 string[] menu = TypeFixture(raw, false);
                 CheckMenu("Configured ordinary quota " + mode);
@@ -428,23 +471,26 @@ internal static class GamePipeTest
                 }
                 if (mode == -1)
                 {
-                    var parts = new[] { "你", "+", "里人", "身体健康" };
-                    Pick(menu, rewrite);
-                    ExpectProgress("confirm", 4, string.Join("｜", parts), rewrite, 4);
-                    for (int i = 0; i < parts.Length; ++i)
+                    string[] displayed;
+                    lock (Sync)
                     {
-                        Press(i == 0 ? 0xff09 : ' ');
-                        Require(TakeCommit() == parts[i], "Wrong recommended segment " + (i+1));
-                        bool last = i+1 == parts.Length;
-                        ExpectProgress(last ? "done" : "sent", i+1, parts[i], last ? "" : parts[i+1], 4);
-                        Require(RimeProcessKey(session, 0xff0d, 0) == 0 && TakeCommit() == "",
-                            "Sending a segment should pass Enter through without extra text.");
-                        if (last) break;
-                        ExpectProgress("ready", i+2, parts[i+1], "", 4);
-                        Require(RimeProcessKey(session, 0xff0d, 0) == 0 && TakeCommit() == "",
-                            "Reopening chat should not insert the next segment.");
+                        Require(page.AutoCount == 4 && page.AutoPreview == preview && page.AllowOriginal,
+                            "Missing default Space preview or original shortcut.");
+                        displayed = page.AutoPreview.Split('｜');
                     }
-                    Console.WriteLine("PASS four default segments, literal plus, manual sends and Space retrieval");
+                    // The first Space must submit the advertised first part, even
+                    // though the original sentence is still the highlighted row.
+                    CheckQueue(displayed, ' ');
+                    Choose(TypeFixture(raw, true), 1);
+                    Require(CheckMenu("Original selection").Length == 0, "Original left a queued segment.");
+                    foreach (int key in new[] { (int)' ', 0xff09 })
+                    {
+                        Pick(TypeFixture(raw, true), rewrite);
+                        ExpectProgress("autoConfirm", 4, preview, rewrite, 4);
+                        WaitForMenu("Selected rewrite", -1, new string[0]);
+                        CheckQueue(parts, key);
+                    }
+                    Console.WriteLine("PASS direct Space matches preview, 1 original, 3+Space, 3+Tab and manual sends");
                 }
                 else if (count < 6)
                     // A personal profile can override the same rewrite without any cuts.
@@ -453,6 +499,38 @@ internal static class GamePipeTest
                 Require(CheckMenu("Closed configured menu").Length == 0 && TakeCommit() == "",
                     "Unexpected extra commit after closing configured menu");
             }
+            // Use exactly the same preset for each toggle to rule out a missing
+            // dictionary or empty segmentation as the reason for normal Space.
+            foreach (string pref in new[] { "A\t0\n", "N\t6\n", "" })
+            {
+                File.WriteAllText(file, "MATOU1\n" + pref + entry + "\t" + string.Join("\t", parts) + "\n",
+                    new UTF8Encoding(false));
+                string[] menu = TypeFixture(raw, true);
+                Require(menu[0] == source && menu.Contains(rewrite) == (pref != "N\t6\n"),
+                    "Toggle incorrectly changed rewrite visibility.");
+                if (pref.Length == 0)
+                {
+                    lock (Sync) Require(page.AutoCount == 4 && page.AutoPreview == preview && page.AllowOriginal,
+                        "A profile without the new preference should default to auto.");
+                    CheckQueue(parts, ' ');
+                    continue;
+                }
+                lock (Sync) Require(page.AutoCount == 0 && string.IsNullOrEmpty(page.AutoPreview),
+                    "Disabled automatic segmentation left a preview.");
+                Press(' ');
+                Require(TakeCommit() == source && CheckMenu("Normal Space").Length == 0,
+                    "Normal Space must commit the original when auto is off or the quota is 6+0.");
+                if (pref == "A\t0\n")
+                {
+                    Pick(TypeFixture(raw, true), rewrite);
+                    ExpectProgress("confirm", 4, preview, rewrite, 4);
+                    Press(' ');
+                    Require(TakeCommit() == rewrite && CheckMenu("Manual whole commit").Length == 0,
+                        "Disabled auto must retain the old selected-rewrite Space behavior.");
+                    ExpectProgress(null);
+                }
+            }
+            Console.WriteLine("PASS disabled auto, 6+0 and old profile with preset segments");
         }
         Console.WriteLine("PASS release and old-profile defaults, normal quotas 1-6, fallback and rewrite positions");
     }
