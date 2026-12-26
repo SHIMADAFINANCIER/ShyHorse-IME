@@ -182,9 +182,9 @@ internal static class GamePipeTest
         try { return Read(cm.Text); }
         finally { RimeFreeCommit(ref cm); }
     }
-    static void Press(int key)
+    static void Press(int key, int mask = 0)
     {
-        Require(RimeProcessKey(session, key, 0) != 0, "Unhandled synthetic key " + key);
+        Require(RimeProcessKey(session, key, mask) != 0, "Unhandled synthetic key " + key + " mask " + mask);
     }
     static string[] TypeFixture(string phrase, bool compare)
     {
@@ -415,21 +415,24 @@ internal static class GamePipeTest
             Require(CandidateMenu.Parse(invalid, out index) == null, "Accepted malformed menu.");
         Console.WriteLine("PASS bounded rich packets, empty tail, legacy fallback and invalid data");
     }
-    static void CheckQueue(string[] parts, int firstKey)
+    static void CheckQueue(string[] parts, int firstKey, int mask = 0)
     {
         const int Return = 0xff0d;
         for (int i = 0; i < parts.Length; ++i)
         {
-            Press(i == 0 ? firstKey : ' ');
+            int key = i == 0 ? firstKey : ' ';
+            Press(key, mask);
             Require(TakeCommit() == parts[i], "Segment " + (i+1) + " did not match the preview: " + parts[i]);
+            RimeProcessKey(session, key, 0x40000000 | mask);
+            Require(TakeCommit() == "", "Key release committed extra text.");
             bool last = i+1 == parts.Length;
             ExpectProgress(last ? "done" : "sent", i+1, parts[i], last ? "" : parts[i+1], parts.Length);
             Require(CheckMenu("Segment submitted").Length == 0, "Menu remained after a segment.");
-            Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
+            Require(RimeProcessKey(session, Return, mask) == 0 && TakeCommit() == "",
                 "Sending a segment should pass Enter through without extra text.");
             if (last) break;
             ExpectProgress("ready", i+2, parts[i+1], "", parts.Length);
-            Require(RimeProcessKey(session, Return, 0) == 0 && TakeCommit() == "",
+            Require(RimeProcessKey(session, Return, mask) == 0 && TakeCommit() == "",
                 "Reopening chat should not insert the next segment.");
         }
     }
@@ -484,6 +487,14 @@ internal static class GamePipeTest
                     // The first Space must submit the advertised first part, even
                     // though the original sentence is still the highlighted row.
                     CheckQueue(displayed, ' ');
+                    // Hold Shift across both the send and reopen events for every piece.
+                    const int ShiftL = 0xffe1, Shift = 1, Release = 0x40000000;
+                    TypeFixture(raw, true);
+                    RimeProcessKey(session, ShiftL, 0);
+                    CheckQueue(displayed, ' ', Shift);
+                    RimeProcessKey(session, ShiftL, Release);
+                    Require(TakeCommit() == "", "Releasing Shift inserted text.");
+                    Console.WriteLine("PASS held Shift: all-chat Enter passthrough, Space and four-piece panel progress");
                     Choose(TypeFixture(raw, true), 1);
                     Require(CheckMenu("Original selection").Length == 0, "Original left a queued segment.");
                     foreach (int key in new[] { (int)' ', 0xff09 })
@@ -534,6 +545,13 @@ internal static class GamePipeTest
                 }
             }
             Console.WriteLine("PASS disabled auto, 6+0 and old profile with preset segments");
+
+            // Quick input bypasses the candidate menu, but uses the same progress packets.
+            File.WriteAllText(file, "MATOU1\nQ\t1\t下路没闪\t等我\t一起抓\nQ\t2\t集合\n", new UTF8Encoding(false));
+            CheckQueue(new[] { "下路没闪", "等我", "一起抓" }, '1');
+            CheckQueue(new[] { "集合" }, '2');
+            CheckQueue(new[] { "下路没闪", "等我", "一起抓" }, '!', 1);
+            Console.WriteLine("PASS quick-key single and multipart progress in team and all chat without a menu");
         }
         Console.WriteLine("PASS release and old-profile defaults, normal quotas 1-6, fallback and rewrite positions");
     }

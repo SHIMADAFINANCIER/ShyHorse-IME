@@ -7,8 +7,9 @@ __patch:
   # Keep Luna's selector for ordinary pinyin. Only a leading digit starts a number.
   - "recognizer/patterns/mafu_number": "^[0-9][-+.=0-9A-Za-z]*$"
   - "engine/processors/@after 0": "lua_processor@*mafu_filter*literal_key"
-  # Keep prefix choices and start the advertised queue on Space.
-  - "engine/processors/@before 0": "lua_processor@*mafu_filter*segments"
+  # Let ascii_composer see the chord before segments consumes Shift+Space.
+  # Otherwise releasing Shift looks like a tap and switches languages.
+  - "engine/processors/@before 1": "lua_processor@*mafu_filter*segments"
   # The personal snapshot, when present, supersedes the bundled phrase table.
   - "engine/translators/@1": "lua_translator@*mafu_filter*phrases"
   - "engine/translators/@next": "lua_translator@*mafu_filter*literal"
@@ -17,7 +18,7 @@ __patch:
 schema:
   schema_id: mafu
   name: 马头输入法
-  version: "1.2"
+  version: "1.4"
   description: "内测版。命中替写后按空格填入首段，逐段手动发送。支持个人词库、预设分段和快捷键。"
 
 # Caps Lock changes letter case without forcing ASCII mode. Keep both Shift bindings.

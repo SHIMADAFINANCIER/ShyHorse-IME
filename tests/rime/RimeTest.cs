@@ -47,6 +47,7 @@ internal static class RimeTest
     [DllImport(Dll)] private static extern int RimeSelectSchema(IntPtr id, string schema);
     [DllImport(Dll)] private static extern int RimeGetCurrentSchema(IntPtr id, byte[] schema, UIntPtr size);
     [DllImport(Dll)] private static extern int RimeProcessKey(IntPtr id, int key, int mask);
+    [DllImport(Dll)] private static extern int RimeGetOption(IntPtr id, string option);
     [DllImport(Dll)] private static extern void RimeSetOption(IntPtr id, string option, int enabled);
     [DllImport(Dll)] private static extern void RimeSetProperty(IntPtr id, string key, string value);
     [DllImport(Dll)] private static extern int RimeGetContext(IntPtr id, ref Context context);
@@ -123,7 +124,7 @@ internal static class RimeTest
     }
     private static void CheckLiterals(IntPtr id)
     {
-        const int Shift = 1, Caps = 2, Num = 16, Backspace = 0xff08, Escape = 0xff1b;
+        const int Caps = 2, Num = 16, Backspace = 0xff08, Escape = 0xff1b;
         var cases = new List<string> { "007", "ABC", "A1B2", "20A", "12.3" };
         foreach (char c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") cases.Add(c.ToString());
         foreach (string input in cases)
@@ -180,13 +181,13 @@ internal static class RimeTest
         finally { RimeSetOption(id, "ascii_mode", 0); }
         Console.WriteLine("PASS A-Z, 0-9, mixed text, editing, Caps Lock, keypad, shortcuts and ASCII mode");
     }
-    private const int Return = 0xff0d, Escape = 0xff1b, Tab = 0xff09, Back = 0xff08;
-    private static void SegmentKey(IntPtr id, int key, string expected = "")
+    private const int Return = 0xff0d, Escape = 0xff1b, Tab = 0xff09, Back = 0xff08, Shift = 1;
+    private static void SegmentKey(IntPtr id, int key, string expected = "", int mask = 0)
     {
-        bool handled = RimeProcessKey(id, key, 0) != 0;
+        bool handled = RimeProcessKey(id, key, mask) != 0;
         string text = TakeCommit(id);
-        Require(handled == (key != Return) && text == expected,
-                "Segment key " + key + ": handled=" + handled + ", expected '" + expected + "', got '" + text + "'.");
+        Require(handled == (key != Return && key != 0xff8d) && text == expected,
+                "Segment key " + key + " mask " + mask + ": handled=" + handled + ", expected '" + expected + "', got '" + text + "'.");
     }
     private static void Spell(IntPtr id, string spelling)
     {
@@ -220,15 +221,252 @@ internal static class RimeTest
     // through to the host; reopening game chat may or may not deliver another.
     private static void CheckPieces(IntPtr id, int firstKey, bool reopen, params string[] pieces)
     {
+        CheckPieces(id, firstKey, reopen, Return, 0, pieces);
+        CheckIdleSpace(id);
+    }
+    private static void CheckPieces(IntPtr id, int firstKey, bool reopen, int enter, int mask, params string[] pieces)
+    {
         for (int i = 0; i < pieces.Length; i++)
         {
-            if (i > 0 && reopen) SegmentKey(id, Return);
-            SegmentKey(id, i == 0 ? firstKey : ' ', pieces[i]);
+            if (i > 0 && reopen) SegmentKey(id, enter, "", mask);
+            SegmentKey(id, i == 0 ? firstKey : ' ', pieces[i], mask);
             Require(MenuTexts(id, false).Length == 0, "Candidate menu left open after " + pieces[i]);
-            if (i + 1 < pieces.Length) SegmentKey(id, ' '); // A held key must not skip a piece.
-            SegmentKey(id, Return);
+            if (i + 1 < pieces.Length) SegmentKey(id, ' ', "", mask); // A held key must not skip a piece.
+            SegmentKey(id, enter, "", mask);
         }
+    }
+    private static void ShiftEvent(IntPtr id, int key, bool down)
+    {
+        RimeProcessKey(id, key, down ? 0 : 0x40000000);
+        Require(TakeCommit(id) == "", "Shift alone committed text.");
+    }
+    private static void CheckAllChat(IntPtr id, string path)
+    {
+        const int Left = 0xffe1, Right = 0xffe2, Num = 16, Caps = 2;
+        const string data = "MATOU1\nT\t你好世界\tnihaoshijie\nW\t你好世界\t您好朋友\t您\t好\t朋\t友\n";
+        var utf8 = new UTF8Encoding(false);
+        File.WriteAllText(path, data, utf8);
+        RimeSetProperty(id, "client_app", "League of Legends.exe");
+        foreach (int side in new[] { Left, Right })
+        {
+            int mask = side == Left ? Shift : Shift | Num | Caps;
+            int enter = side == Left ? Return : 0xff8d;
+            ShiftEvent(id, side, true);
+            SegmentKey(id, enter, "", mask);  // open all-chat before typing
+            ShiftEvent(id, side, false);
+            Spell(id, "nihaoshijie");
+            if (side == Right) Pick(id, "您好朋友");
+            ShiftEvent(id, side, true);
+            CheckPieces(id, ' ', side == Left, enter, mask, "您", "好", "朋", "友");
+            ShiftEvent(id, side, false);
+            CheckIdleSpace(id);
+
+            // No intervening Enter to disambiguate Shift+Space from a Shift tap.
+            Spell(id, "nihaoshijie");
+            SegmentKey(id, ' ', "您");
+            SegmentKey(id, Return);
+            foreach (string piece in new[] { "好", "朋", "友" })
+            {
+                ShiftEvent(id, side, true);
+                SegmentKey(id, ' ', piece, Shift);
+                RimeProcessKey(id, ' ', 0x40000000 | Shift);
+                ShiftEvent(id, side, false);
+                Require(RimeGetOption(id, "ascii_mode") == 0 && RimeGetOption(id, "full_shape") == 0,
+                        "Shift+Space toggled English or full width.");
+                SegmentKey(id, Return);
+            }
+            ShiftEvent(id, side, true);
+            ShiftEvent(id, side, false);
+            Require(RimeGetOption(id, "ascii_mode") != 0, "A plain Shift tap stopped switching language.");
+            ShiftEvent(id, side, true);
+            ShiftEvent(id, side, false);
+            Require(RimeGetOption(id, "ascii_mode") == 0, "Could not switch back to Chinese.");
+        }
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "您");
+        ShiftEvent(id, Left, true);
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, ' ', "好", Shift);
+        ShiftEvent(id, Left, false);
+        SegmentKey(id, Return);
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "朋");
+        SegmentKey(id, Escape);
         CheckIdleSpace(id);
+        Spell(id, "nihaoshijie");
+        CheckPieces(id, ' ', true, "您", "好", "朋", "友");
+        Console.WriteLine("PASS held left/right Shift, main/keypad Enter, repeats, Shift release and team chat");
+
+        // An intervening English keystroke must still discard a pending queue.
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "您");
+        SegmentKey(id, Return);
+        RimeSetOption(id, "ascii_mode", 1);
+        RimeProcessKey(id, 'a', 0);
+        TakeCommit(id);
+        RimeSetOption(id, "ascii_mode", 0);
+        CheckIdleSpace(id);
+
+        // Keep native Shift+Space outside the game and when auto mode is off.
+        RimeSetProperty(id, "client_app", "notepad.exe");
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "你好世界", Shift);
+        CheckIdleSpace(id);
+        RimeSetProperty(id, "client_app", "League of Legends.exe");
+        File.WriteAllText(path, data + "A\t0\n", utf8);
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "你好世界", Shift);
+        Spell(id, "nihaoshijie");
+        Pick(id, "您好朋友");
+        SegmentKey(id, Tab, "您");
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, ' ', "好", Shift);
+        SegmentKey(id, Escape);
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS ASCII interruption, native Notepad Shift+Space, auto opt-out and manual Tab queue");
+
+        File.WriteAllText(path, data + "K\tnext\tF5\nK\tcancel\tShift+Space\n", utf8);
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "您");
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, 0xffc2, "好");
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, ' ', "", Shift);
+        CheckIdleSpace(id);
+        File.WriteAllText(path, data + "K\tcancel\tShift+Enter\n", utf8);
+        Spell(id, "nihaoshijie");
+        SegmentKey(id, ' ', "您");
+        Require(RimeProcessKey(id, Return, Shift) != 0 && TakeCommit(id) == "", "Shift+Enter binding lost.");
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS custom next and explicit Shift+Space and Shift+Enter cancellation");
+    }
+    private static void PressAndRelease(IntPtr id, int key, string expected, int mask = 0, bool repeat = false)
+    {
+        SegmentKey(id, key, expected, mask);
+        if (repeat) SegmentKey(id, key, "", mask); // key-down repeated before release
+        RimeProcessKey(id, key, 0x40000000 | mask);
+        Require(TakeCommit(id) == "" && MenuTexts(id, false).Length == 0,
+                "Key left extra text or a candidate menu for " + key);
+    }
+    private static void CheckQuickInput(IntPtr id, string path)
+    {
+        const string game = "League of Legends.exe";
+        const string terms = "MATOU1\nT\t你好\tnihao\nW\t你好\t您好\t您\t好\n";
+        const int Left = 0xffe1, Num = 16, Ctrl = 4, Alt = 8;
+        var utf8 = new UTF8Encoding(false);
+        RimeSetProperty(id, "client_app", game);
+        File.WriteAllText(path, terms + "Q\t1\t下路没闪\t等我\t一起抓\nQ\t2\t集合\nQ\t3\t守住\n" +
+                          "Q\t4\t开龙\nQ\t5\t推中\nQ\t6\t撤退\n", utf8);
+        // No pinyin keystroke between saving the bindings and using them.
+        foreach (int mask in new[] { 0, Shift, Shift | Num })
+        {
+            int key = mask == (Shift | Num) ? '!' : '1';
+            if (mask != 0) ShiftEvent(id, Left, true);
+            SegmentKey(id, Return, "", mask);
+            PressAndRelease(id, key, "下路没闪", mask, true);
+            SegmentKey(id, ' ', "", mask);  // sending is still manual
+            SegmentKey(id, Return, "", mask);
+            SegmentKey(id, Return, "", mask);
+            PressAndRelease(id, '2', "", mask); // cannot replace an unfinished queue
+            SegmentKey(id, ' ', "等我", mask);
+            SegmentKey(id, Return, "", mask);
+            SegmentKey(id, ' ', "一起抓", mask); // host consumed the reopen key
+            SegmentKey(id, Return, "", mask);
+            if (mask != 0) ShiftEvent(id, Left, false);
+            CheckIdleSpace(id);
+        }
+        PressAndRelease(id, '2', "集合", 0, true);
+        int number = '2';
+        foreach (var phrase in new[] { "集合", "守住", "开龙", "推中", "撤退" })
+            PressAndRelease(id, number++, phrase);
+        CheckIdleSpace(id);
+        PressAndRelease(id, '1', "下路没闪");
+        SegmentKey(id, Escape);
+        CheckIdleSpace(id);
+        Console.WriteLine("PASS quick inputs 1-6, one press per release, team/all chat, queue and Enter passthrough");
+
+        // Bind all six slots at once. Page navigation and learning can change
+        // the order, so compare each commit to the currently visible row.
+        for (int i = 0; i < 6; ++i)
+        {
+            Spell(id, "shi");
+            if (i % 2 != 0) SegmentKey(id, 0xff56);
+            var rows = MenuTexts(id, false, 6);
+            Require(rows.Length == 6, "Missing numbered candidates.");
+            // The last spelling key can come up after the selection digit
+            // goes down. Holding that digit must not trigger quick input.
+            SegmentKey(id, '1' + i, rows[i]);
+            if (i % 2 == 0) RimeProcessKey(id, 'i', 0x40000000);
+            PressAndRelease(id, '1' + i, "");
+        }
+        Spell(id, "shi");
+        SegmentKey(id, 0xffb2, MenuTexts(id, false, 6)[1]); // keypad candidate 2
+        Spell(id, "nihao");
+        Pick(id, "您好");
+        CheckPieces(id, ' ', true, "您", "好");
+        Spell(id, "nihao");
+        Pick(id, "你");
+        Pick(id, "好");
+        CheckPieces(id, Tab, false, "你", "好");
+        Spell(id, "nihao");
+        CheckPieces(id, ' ', true, "您", "好");
+        Console.WriteLine("PASS bound digits retain numbered selection, paging, prefix picks, Tab and automatic Space");
+
+        foreach (string literal in new[] { "7123456", "A16" })
+        {
+            Spell(id, literal);
+            SegmentKey(id, ' ', literal);
+        }
+        CheckLiteralKey(id, 0xffb1, Num, "1");
+        CheckLiteralKey(id, 0xffb2, Num, "12");
+        SegmentKey(id, ' ', "12");
+        foreach (string app in new[] { "notepad.exe", "LeagueClientUx.exe", "other.exe" })
+        {
+            RimeSetProperty(id, "client_app", app);
+            CheckLiteralKey(id, '1', 0, "1");
+            SegmentKey(id, ' ', "1");
+        }
+        RimeSetProperty(id, "client_app", game);
+        RimeSetOption(id, "ascii_mode", 1);
+        bool handled = RimeProcessKey(id, '1', 0) != 0;
+        Require(TakeCommit(id) == (handled ? "1" : ""), "Quick input triggered in English mode.");
+        RimeSetOption(id, "ascii_mode", 0);
+        Console.WriteLine("PASS literal numbers, keypad and ASCII, Notepad and lobby isolation with six quick bindings");
+
+        File.WriteAllText(path, terms + "A\t0\nN\t6\nQ\tF5\t先等\t再上\nQ\tF12\t回城\n" +
+                          "Q\tCtrl+J\t准备\nQ\tAlt+2\t进攻\nQ\t0\t防守\nQ\t9\t靠近\n", utf8);
+        PressAndRelease(id, 0xffc2, "先等");
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "再上");
+        PressAndRelease(id, 0xffc9, "回城");
+        PressAndRelease(id, 'j', "准备", Ctrl);
+        PressAndRelease(id, '2', "进攻", Alt);
+        PressAndRelease(id, '0', "防守");
+        PressAndRelease(id, '9', "靠近", Shift);
+        CheckLiteralKey(id, '1', 0, "1");
+        SegmentKey(id, Escape);
+        File.WriteAllText(path, terms, utf8);
+        CheckLiteralKey(id, '9', 0, "9");
+        SegmentKey(id, ' ', "9");
+        Console.WriteLine("PASS live quick-key reassignment and removal, F5/F12, Ctrl+letter, Alt+digit, Shift+digit");
+#if RECOMMENDED
+        // Use the editor's JSON format and real exporter. Saving again must
+        // not change the remaining pieces of an already displayed queue.
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var data = serializer.Deserialize<Dictionary<string, object>>(Matou.ProfileCodec.Initial(false));
+        data["quick"] = Enumerable.Range(1, 6).Select(i => new {
+            key = i.ToString(), text = i == 1 ? "集合开龙" : "", cuts = i == 1 ? new[] { 2 } : new int[0]
+        }).ToArray();
+        File.WriteAllText(path, Matou.ProfileCodec.Export(serializer.Serialize(data)), utf8);
+        PressAndRelease(id, '1', "集合");
+        File.WriteAllText(path, terms, utf8);
+        SegmentKey(id, Return);
+        SegmentKey(id, ' ', "开龙");
+        CheckLiteralKey(id, '1', 0, "1");
+        SegmentKey(id, Escape);
+        Console.WriteLine("PASS quick profile JSON to TSV to Rime, binding removed while queue in progress");
+#endif
     }
     private static void CheckLayout(IntPtr id, string client)
     {
@@ -544,6 +782,12 @@ internal static class RimeTest
         CheckPieces(id, ' ', false, "你", "赞");
         Spell(id, "nihao");
         Pick(id, "你");
+        SegmentKey(id, ' ', "你", Shift); // Shift+Space after selecting a prefix
+        SegmentKey(id, Return, "", Shift);
+        SegmentKey(id, ' ', "赞", Shift);
+        CheckIdleSpace(id);
+        Spell(id, "nihao");
+        Pick(id, "你");
         Pick(id, "赞");
         SegmentKey(id, Back);
         Pick(id, "好");
@@ -727,6 +971,8 @@ internal static class RimeTest
         Require(MenuTexts(id, false).Length == 0, "A preset opened outside supported clients.");
         Console.WriteLine("PASS personal terms, ordered rewrites, preset pieces, custom keys, protection and hot reload");
         CheckAutoSpace(id, path);
+        CheckAllChat(id, path);
+        CheckQuickInput(id, path);
         CheckRatios(id, path);
 #if RECOMMENDED
         // Keep the editor's JSON and backup separate from the synthetic test

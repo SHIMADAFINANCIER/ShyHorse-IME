@@ -12,7 +12,7 @@
  <section class="lib-frame" aria-label="马头输入法设置">
   <header class="lib-head">
    <div class="lib-name"><span></span><h2>马头输入法 <b>/</b> 设置</h2></div>
-   <nav aria-label="设置"><button type="button" data-page="library" aria-pressed="true">词库管理</button><button type="button" data-page="position">候选窗位置</button><button type="button" data-page="keys">快捷键</button><button type="button" data-page="general">综合</button></nav>
+   <nav aria-label="设置"><button type="button" data-page="quick">快速输入</button><button type="button" data-page="library" aria-pressed="true">词库管理</button><button type="button" data-page="position">候选窗位置</button><button type="button" data-page="keys">快捷键</button><button type="button" data-page="general">综合</button></nav>
    <div class="author-actions">
     <button type="button" class="author-btn" aria-haspopup="dialog" aria-controls="credits"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3 6.6 7 .8-5.2 5 1.4 7-6.2-3.6-6.2 3.6 1.4-7-5.2-5 7-.8Z"/></svg>特别鸣谢</button>
     <button type="button" data-page="support" class="author-btn" aria-label="好活当赏"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21 3.9 13C-3 5.8 6-1 12 6.5 18-1 27 5.8 20.1 13Z"/></svg>好活当赏</button>
@@ -43,7 +43,51 @@
    </div>
   </section>
   <section class="lib-other" hidden></section>
-  <footer class="lib-bottom"><div class="lib-notice" role="status" aria-live="polite">正在读取个人设置…</div><div class="lib-acts"></div></footer>
+  <section class="quick-page" aria-label="快速输入" hidden>
+   <div class="quick-bar lib-row"><h3>快捷键绑定快速输入</h3><small>仅在对局聊天中生效</small></div>
+   <div class="quick-body">
+    <aside aria-label="快捷键列表">
+     <div class="quick-title lib-row"><h3>我的绑定</h3><small class="quick-count"></small></div>
+     <div class="quick-list"></div>
+    </aside>
+    <div class="quick-main">
+     <div class="quick-edit">
+      <div class="quick-keybox"><span>触发键</span><div class="lib-row"><kbd class="quick-key"></kbd><button type="button" class="quick-change">改键</button></div></div>
+      <div class="quick-message">
+       <div class="lib-row"><label for="quick-text">绑定内容</label><select class="quick-library" aria-label="从词库选取"><option value="">从词库选取</option></select></div>
+       <input class="quick-text" id="quick-text" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="直接输入文字，或从词库选取">
+      </div>
+     </div>
+     <div class="quick-record" hidden>
+      <div class="lib-row"><strong>按下新快捷键</strong><button type="button" class="quick-stop">取消</button></div>
+      <div class="quick-presets lib-inline"></div>
+      <small>主键盘数字、F5～F12 或 Ctrl / Alt 加字母或数字</small>
+      <div class="quick-error" role="alert"></div>
+     </div>
+     <div class="quick-split">
+      <div class="lib-row">
+       <div class="lib-inline"><h3>分段预览</h3><small>点击字间调整分隔线</small></div>
+       <div class="lib-inline"><button class="quick-each" type="button">逐字分段</button><button class="quick-whole" type="button">合为整句</button></div>
+      </div>
+      <div class="quick-cuts" role="group" aria-label="分段位置"></div>
+      <div class="quick-order lib-inline" aria-live="polite"></div>
+      <div class="quick-issue" role="alert" hidden></div>
+     </div>
+     <div class="quick-stage" aria-label="对局试打">
+      <div class="lib-row"><div class="lib-inline"><h3>对局试打</h3><div class="quick-channels"><button class="quick-team" type="button">队伍</button><button class="quick-all" type="button">所有人</button></div></div><button type="button" class="quick-again">重新试打</button></div>
+      <div class="quick-arena" aria-live="polite">
+       <div class="quick-history"></div>
+       <div class="quick-conversation"><b class="quick-channel"></b><span class="quick-output"></span></div>
+      </div>
+      <div class="quick-simkeys"><button class="quick-fire" type="button"></button><button class="quick-enter" type="button"></button><button class="quick-next" type="button"></button></div>
+     </div>
+    </div>
+   </div>
+  </section>
+  <footer class="lib-bottom">
+   <div class="lib-notice" role="status" aria-live="polite">正在读取个人设置…</div><div class="lib-acts"></div>
+   <div class="quick-actions lib-inline" hidden><button class="quick-remove" type="button">解除绑定</button><button class="quick-save gold-btn" type="button">保存绑定</button></div>
+  </footer>
  </section>
  <section class="lib-editor" aria-label="词条编辑" hidden>
  <div id="studio-pair">
@@ -224,6 +268,7 @@
  </div>
 </div></template>
 <script>/*TUTORIAL_JS*/</script>
+<script>/*QUICK_INPUT_JS*/</script>
 <script>/*SETTINGS_JS*/</script>
 </body>
 </html>

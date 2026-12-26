@@ -19,13 +19,23 @@ local function binding(text)
   if code then return mask * 65536 + code end
 end
 
+-- Standalone digits belong only to quick input. Do not make them legal
+-- shortcuts for undo, next, etc. while a composition is being selected.
+local function quick_binding(name)
+  if name:match('^[0-9]$') then return name:byte() end
+  if name:match('^F[5-9]$') or name:match('^F1[0-2]$') or
+     name:match('^Ctrl%+[A-Z0-9]$') or name:match('^Alt%+[A-Z0-9]$') then
+    return binding(name)
+  end
+end
+
 local function configure_keys(dict)
   local used = {}
   dict.keys = {}
   for action, fallback in pairs(defaults) do
     local name = dict.names[action] or fallback
     local code = binding(name)
-    if not code or (action == 'send' and name ~= 'Enter') then return false end
+    if not code or dict.quick[code] or (action == 'send' and name ~= 'Enter') then return false end
     if action ~= 'next' then
       if used[code] then return false end
       used[code] = true
@@ -36,6 +46,7 @@ local function configure_keys(dict)
   return dict.keys.next == dict.keys.commit or not used[dict.keys.next]
 end
 bundled.names = {}
+bundled.quick = {}
 bundled.normal = 2
 bundled.autoSegment = true
 configure_keys(bundled)
@@ -53,7 +64,7 @@ local function key_id(code, mask)
 end
 
 local function new_profile()
-  return {normal=2, autoSegment=true, names={}, words={}, terms={}, whole={}, splits={}, phrases={}, presets={}}
+  return {normal=2, autoSegment=true, names={}, quick={}, words={}, terms={}, whole={}, splits={}, phrases={}, presets={}}
 end
 
 local function add_term(dict, source, spelling)
@@ -66,7 +77,7 @@ end
 
 local function parse_profile(data)
   if not data:match('^MATOU1\r?\n') or not utf8.len(data) or data:find('[%z\1-\8\11\12\14-\31\127]') then return end
-  local dict, seen = new_profile(), {}
+  local dict, seen, quick_count = new_profile(), {}, 0
   for line in (data:sub(data:find('\n') + 1)..'\n'):gmatch('([^\n]*)\n') do
     line = line:gsub('\r$', '')
     if line ~= '' then
@@ -108,6 +119,16 @@ local function parse_profile(data)
         dict.presets[key] = nil
       elseif kind == 'K' and #cells == 3 and defaults[key] then
         dict.names[key] = value
+      elseif kind == 'Q' and value then
+        local id = quick_binding(key)
+        if not id or dict.quick[id] or quick_count >= 6 or utf8.len(table.concat(cells, '', 3)) > 48 then return end
+        local pieces = {}
+        for i = 3, #cells do
+          if not cells[i]:find('%S') then return end
+          pieces[#pieces+1] = cells[i]
+        end
+        dict.quick[id] = pieces
+        quick_count = quick_count + 1
       else
         return
       end

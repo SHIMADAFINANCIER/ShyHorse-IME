@@ -488,15 +488,18 @@ body {margin:0}
 @media (max-height:620px) and (min-width:480px) {
   #shy-dict-studio .general-toggles {display:grid;grid-template-columns:1fr 1fr;column-gap:15px}
 }
-@container(max-width:860px){
+/* 五个页签与右侧两个按钮优先保持一行，放不下时整排页签移到第二行。 */
+@container(max-width:940px){
  #shy-dict-studio .lib-frame .lib-head{column-gap:10px;padding-inline:13px}
  #shy-dict-studio .lib-frame nav{margin-left:0;gap:2px}
  #shy-dict-studio .lib-frame nav button{padding-inline:9px;font-size:14px}
 }
-@container(max-width:750px){
+@container(max-width:850px){
  #shy-dict-studio .lib-frame .lib-head{padding:10px 11px 0}
  #shy-dict-studio .lib-frame nav{flex-basis:100%;order:3}
  #shy-dict-studio .lib-frame nav button{min-height:38px;flex:1;padding-inline:4px}
+}
+@container(max-width:750px){
  #shy-dict-studio .lib-frame .on-position{padding:12px}
  #shy-dict-studio .pos-fields{gap:13px}
 }
@@ -699,4 +702,158 @@ body {margin:0}
   #shy-dict-studio .candidate-ratio {padding:12px 10px}
   #shy-dict-studio .candidate-slots {gap:3px}
   #shy-dict-studio .candidate-slots span {flex-direction:column;gap:1px;font-size:12px}
+}
+
+/* 快速输入。长内容在编辑区完整换行，左侧仅显示摘要。 */
+#shy-dict-studio .quick-page {display:flex;flex-direction:column;flex:1 0 auto;font-size:14px}
+#shy-dict-studio .quick-page * {min-width:0}
+#shy-dict-studio .quick-page .lib-inline {gap:9px}
+#shy-dict-studio .quick-page h3 {font-size:15px}
+#shy-dict-studio .quick-page button {font-size:13px}
+#shy-dict-studio .quick-bar {padding:13px 18px;background:#071b26;border-bottom:1px solid var(--libLine)}
+#shy-dict-studio .quick-bar h3 {font-size:17px}
+#shy-dict-studio .quick-bar small {display:flex;align-items:center;gap:8px}
+#shy-dict-studio .quick-bar small::before {
+  content:"";width:6px;height:6px;background:#50d4c1;transform:rotate(45deg);
+}
+#shy-dict-studio .quick-body {flex:1;display:grid;grid-template-columns:26% minmax(0,1fr)}
+#shy-dict-studio .quick-body aside {padding:15px 10px;background:#031019;border-right:1px solid var(--libLine)}
+#shy-dict-studio .quick-title {padding:0 7px 11px}
+#shy-dict-studio .quick-list {display:grid;gap:5px}
+#shy-dict-studio .quick-page button.quick-slot {
+  display:flex;align-items:center;gap:11px;min-height:63px;padding:9px 10px;
+  text-align:left;color:#e7e2d2;background:#081b26;border:1px solid #213942;
+}
+#shy-dict-studio .quick-slot>span {display:grid;gap:3px;flex:1}
+#shy-dict-studio .quick-slot strong {
+  font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#shy-dict-studio .quick-page .quick-slot.empty {color:#97aeb3;border-style:dashed}
+#shy-dict-studio .quick-page .quick-slot[aria-pressed=true] {
+  background:linear-gradient(90deg,#0c3e4b,#092630);border:1px solid #295961;box-shadow:inset 3px 0 #21c8c6;
+}
+#shy-dict-studio .quick-slot[aria-pressed=true] strong {font-weight:600;color:#fff0ce}
+#shy-dict-studio .quick-page kbd {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  min-width:32px;min-height:31px;padding:4px 7px;white-space:nowrap;
+  background:linear-gradient(#1a3240,#0b1c27);border:1px solid #877347;border-radius:3px;
+  box-shadow:0 2px 0 #020e15;color:#e4c784;font:600 15px/1.25 "Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+#shy-dict-studio .quick-slot[aria-pressed=true] kbd {border-color:#c7a35f;color:#ffe5a7}
+#shy-dict-studio .quick-main {display:flex;flex-direction:column;gap:17px;padding:17px 19px 16px}
+#shy-dict-studio .quick-edit {display:grid;grid-template-columns:minmax(169px,30%) minmax(0,1fr);gap:12px}
+#shy-dict-studio :is(.quick-keybox,.quick-message) {
+  display:flex;flex-direction:column;justify-content:space-between;gap:10px;
+  padding:10px 13px 14px;border:1px solid #477245;background:#102520;
+}
+#shy-dict-studio .quick-keybox>span {color:#acd477;font-size:13px}
+#shy-dict-studio .quick-keybox .quick-key {
+  min-width:42px;min-height:38px;font-size:18px;color:#d1f59b;border-color:#64864c;background:#152f25;
+}
+#shy-dict-studio .quick-keybox button {background:#0e241e;color:#bcde96;border:1px solid #587343;padding:4px 10px}
+#shy-dict-studio .quick-page .quick-message {border-color:#875054;background:#251a20}
+#shy-dict-studio .quick-message label {color:#fa9c99;font-size:13px}
+#shy-dict-studio .quick-message input.quick-text {
+  background:#160f15;border:1px solid #774a50;color:#ffe2db;height:39px;font-size:16px;
+}
+#shy-dict-studio .quick-message input::placeholder {color:#b6a5a9}
+#shy-dict-studio .quick-message select.quick-library {
+  max-width:126px;min-height:22px;padding:0;border:0;background:#251a20;color:var(--libGold);font-size:13px;
+}
+#shy-dict-studio .quick-record {display:grid;gap:8px;background:#0b222a;border:1px solid #607b75;padding:10px}
+#shy-dict-studio .quick-record .quick-presets {gap:6px}
+#shy-dict-studio .quick-presets button {border-color:#796642;padding:4px 10px;background:#0b202b}
+#shy-dict-studio :is(.quick-error,.quick-issue) {color:#ffab96;font-size:13px;overflow-wrap:anywhere}
+#shy-dict-studio .quick-error:empty {display:none}
+#shy-dict-studio .quick-split {display:grid;gap:10px}
+#shy-dict-studio .quick-cuts {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;
+  background:#061b25;border:1px solid #314550;padding:12px 8px;min-height:74px;
+}
+#shy-dict-studio .quick-pair {display:inline-flex;align-items:center;font-size:21px;color:#f7e9cb}
+#shy-dict-studio .quick-glyph {padding-inline:3px;white-space:pre}
+#shy-dict-studio .quick-cuts .quick-cut {display:grid;place-items:center;min-width:24px;height:36px;padding:0}
+#shy-dict-studio .quick-cut::before {
+  content:"";width:5px;height:5px;background:#65868b;border-radius:50%;
+}
+#shy-dict-studio .quick-cut[aria-pressed=true]::before {
+  width:2px;height:24px;background:#e6bd6d;border-radius:0;box-shadow:0 0 7px #c2944770;
+}
+#shy-dict-studio .quick-cut:hover::before {background:#ffe3a4}
+#shy-dict-studio .quick-page .quick-order {gap:8px;font-size:13px}
+#shy-dict-studio .quick-piece {
+  background:#102d35;color:#b0e3dc;padding:3px 9px;border:1px solid #31505a;
+  white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;
+}
+#shy-dict-studio .quick-piece.live {border-color:#dbb562;color:#ffdf94;background:#2d2a1d}
+#shy-dict-studio .quick-arrow {color:#a48350}
+#shy-dict-studio .quick-stage {
+  display:flex;flex-direction:column;gap:10px;flex:1;border-top:1px solid var(--libLine);padding-top:14px;
+}
+#shy-dict-studio .quick-channels {display:flex}
+#shy-dict-studio .quick-page .quick-channels button {
+  min-height:28px;padding:3px 11px;color:#abbcc3;border:1px solid #354c53;background:#061721;
+}
+#shy-dict-studio .quick-channels button[aria-pressed=true] {color:#a3f0e7;background:#0c343b;border-color:#467674}
+#shy-dict-studio .quick-arena {
+  display:grid;gap:6px;min-height:100px;align-content:space-between;flex:1;
+  background:linear-gradient(112deg,#0c202d,#081722);border:1px solid #34505b;padding:11px 13px;
+}
+#shy-dict-studio .quick-arena:focus-visible {outline:2px solid #52a9a7;outline-offset:-2px}
+#shy-dict-studio .quick-history {line-height:1.65;overflow-wrap:anywhere;white-space:pre-wrap}
+#shy-dict-studio .quick-history span,#shy-dict-studio .quick-channel {color:#61d7ee;font-weight:500}
+#shy-dict-studio .quick-conversation {
+  display:flex;align-items:baseline;gap:11px;border:1px solid #826f49;background:#091218;padding:7px 10px;
+}
+#shy-dict-studio .quick-channel {white-space:nowrap;flex:none;font-size:13px}
+#shy-dict-studio .quick-output {color:#f6ebd7;font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap}
+#shy-dict-studio .quick-output.placeholder {color:#9cb0b4;font-size:13px}
+#shy-dict-studio .quick-simkeys {display:flex;gap:9px;flex-wrap:wrap}
+#shy-dict-studio .quick-simkeys button {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px 9px;min-height:42px;flex:1 1 auto;
+  border-color:#374b52;background:#071b26;color:#afc1c2;padding:5px 10px;
+}
+#shy-dict-studio .quick-simkeys button.next {
+  background:linear-gradient(103deg,#103943,#0d2934);color:#e1f2ea;border-color:#489c9d;
+}
+#shy-dict-studio .quick-simkeys kbd {min-height:23px;font-size:13px;padding:3px 7px}
+#shy-dict-studio .quick-actions button.quick-save {padding:6px 15px;font-size:14px}
+#shy-dict-studio .quick-actions button.quick-remove {width:85px}
+#shy-dict-studio .lib-acts:not(:empty) + .quick-actions {display:none}
+#shy-dict-studio .quick-actions button.quick-remove.confirm-delete {
+  background:#cf202b;color:white;border-color:#ff7278;font-weight:600;
+}
+@container(max-width:905px) {
+  #shy-dict-studio .quick-page button.quick-slot {gap:8px;padding-inline:8px}
+  #shy-dict-studio .quick-main {padding:14px}
+  #shy-dict-studio .quick-pair {font-size:19px}
+  #shy-dict-studio .quick-cuts .quick-cut {min-width:21px}
+}
+@container(max-width:705px) {
+  #shy-dict-studio .quick-page:not([hidden]) + .lib-bottom {position:static}
+  #shy-dict-studio .quick-body {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+  #shy-dict-studio .quick-body aside {padding:10px 12px;border-right:0;border-bottom:1px solid var(--libLine)}
+  #shy-dict-studio .quick-list {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #shy-dict-studio .quick-page button.quick-slot {min-height:47px;padding:7px}
+  #shy-dict-studio .quick-slot strong {font-size:12px}
+  #shy-dict-studio .quick-slot small,#shy-dict-studio .quick-page .quick-title {display:none}
+  #shy-dict-studio .quick-page .quick-bar {padding:10px 14px;gap:4px}
+  #shy-dict-studio :is(.quick-keybox,.quick-message) {padding:10px;gap:8px}
+}
+@container(max-width:510px) {
+  #shy-dict-studio .quick-list {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #shy-dict-studio .quick-main {padding:12px;gap:13px}
+  #shy-dict-studio .quick-edit {grid-template-columns:minmax(0,1fr);gap:8px}
+  #shy-dict-studio .quick-page .quick-keybox {flex-direction:row;align-items:center;flex-wrap:wrap}
+  #shy-dict-studio .quick-bar h3 {font-size:15px}
+  #shy-dict-studio .quick-simkeys {gap:5px}
+  #shy-dict-studio .quick-simkeys button {padding:6px 5px;gap:4px}
+  #shy-dict-studio .quick-pair {font-size:17px}
+  #shy-dict-studio .quick-cuts .quick-cut {min-width:20px}
+  #shy-dict-studio .quick-glyph {padding:0}
+}
+@media(pointer:coarse) {
+  #shy-dict-studio .quick-cuts .quick-cut {min-width:32px;height:44px}
+  #shy-dict-studio .quick-page .quick-channels button,
+  #shy-dict-studio .quick-message :is(input.quick-text,select.quick-library) {min-height:44px}
 }

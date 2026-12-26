@@ -64,6 +64,68 @@ namespace Matou
             if (result != "true") throw new Exception("Missing in-place red confirmation: " + selector);
         }
 
+        static async Task ExerciseQuickInput()
+        {
+            var originalPage = page;
+            string folder = Path.Combine(Root, "quick-data"), runtime = Path.Combine(folder, "matou-user.tsv");
+            var store = new ProfileStore(folder);
+            store.Initialize(true);
+            string baseline = File.ReadAllText(runtime);
+            int writes = 0;
+            const string pieces = "Array.from(document.querySelectorAll('.quick-piece'),p=>p.textContent).join('｜')";
+            const string output = "(q('.quick-output').value ?? q('.quick-output').textContent)";
+            using (var form = new SettingsForm(delegate { ++writes; }, store, Path.Combine(Root, "quick-web")))
+            try
+            {
+                page = form.Controls.OfType<WebView2>().Single();
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-8000, -8000);
+                form.Show();
+                await Wait("q('.lib-detail h3') && !q('#shy-dict-studio').inert");
+                await Eval("click('[data-page=quick]')");
+                await Wait("Array.from(document.querySelectorAll('.quick-slot kbd'),k=>k.textContent).join(',')==='1,2,3,4,5,6' && !q('.quick-text').value");
+                await Eval(@"const list=q('.quick-library');
+                    list.selectedIndex=[...list.options].findIndex(o=>o.textContent.includes('+') && o.textContent.includes('身体健康'));
+                    list.dispatchEvent(new Event('change',{bubbles:true}))");
+                await Wait(pieces + "==='你｜+｜里人｜身体健康'");
+                await Eval("click('.quick-all');click('.quick-fire')");
+                await Wait(output + "==='你'");
+                await Eval("click('.quick-enter');click('.quick-enter');click('.quick-next')");
+                await Wait(output + "==='+'");
+
+                await Eval("set('.quick-text','下路没闪等我一起抓');click('.quick-each')");
+                await Wait(pieces + "==='下｜路｜没｜闪｜等｜我｜一｜起｜抓'");
+                await Eval("click('.quick-whole')");
+                await Wait(pieces + "==='下路没闪等我一起抓'");
+                await Eval("for(const i of [3,5]) document.querySelectorAll('.quick-cut')[i].click()");
+                await Wait(pieces + "==='下路没闪｜等我｜一起抓'");
+                const string change = "const b=q('.quick-change');b.click();b.dispatchEvent(new KeyboardEvent('keydown',";
+                await Eval(change + "{key:'2',code:'Digit2',bubbles:true,cancelable:true}));b.blur()");
+                await Wait("q('.quick-slot kbd').textContent==='1'");
+                await Eval(change + "{key:'F6',code:'F6',bubbles:true,cancelable:true}))");
+                await Wait("q('.quick-slot kbd').textContent==='F6' && !q('.quick-save').disabled");
+                if (writes != 0 || File.ReadAllText(runtime) != baseline) throw new Exception("Quick trial altered the profile.");
+                await Eval("click('.quick-save')");
+                await Wait("!q('#shy-dict-studio').inert && q('.lib-notice').textContent.includes('已保存')");
+                string saved = File.ReadAllText(runtime);
+                if (writes != 1 || !saved.Contains("Q\tF6\t下路没闪\t等我\t一起抓\n") ||
+                    ProfileCodec.Export(new ProfileStore(folder).Load()) != saved)
+                    throw new Exception("Quick binding did not round-trip.");
+                await Eval("click('[data-page=library]');click('[data-page=quick]')");
+                await Wait("q('.quick-slot kbd').textContent==='F6' && " + pieces + "==='下路没闪｜等我｜一起抓'");
+                await Eval("click('.quick-team');click('.quick-fire')");
+                await Wait(output + "==='下路没闪'");
+                await Snapshot("quick-input");
+                await Eval("click('.quick-remove');click('.quick-remove')");
+                await Wait("!q('#shy-dict-studio').inert && !q('.quick-text').value");
+                if (writes != 2 || File.ReadAllText(runtime) != baseline)
+                    throw new Exception("Unbinding changed the library or left a shortcut active.");
+                Console.WriteLine("PASS quick defaults, library cuts, direct text, trial, conflict, rebind, persistence and removal");
+            }
+            finally { page = originalPage; }
+        }
+
         static async Task ExerciseTransfer()
         {
             var originalPage = page;
@@ -503,7 +565,7 @@ namespace Matou
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-8000,-8000);
                 form.Shown += async delegate {
-                    try { await Exercise(store); await ExerciseTransfer(); await ExerciseDeletion(); await ExerciseTutorial(store); result=0; }
+                    try { await Exercise(store); await ExerciseQuickInput(); await ExerciseTransfer(); await ExerciseDeletion(); await ExerciseTutorial(store); result=0; }
                     catch (Exception ex) { Console.Error.WriteLine(ex); }
                     finally { form.Dispose(); Application.ExitThread(); }
                 };

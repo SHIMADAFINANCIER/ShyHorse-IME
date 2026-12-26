@@ -143,6 +143,79 @@ namespace Matou
             Check(!File.ReadAllText(runtime).Contains("W\t") && !store.Load().Contains("推荐词库"), "optional recommendation remains off");
         }
 
+        static void QuickBindings(string folder)
+        {
+            var codec = new JavaScriptSerializer();
+            var store = new ProfileStore(folder);
+            string legacy = Fixture(), before = ProfileCodec.Export(legacy);
+            store.Save(legacy);
+            store.Initialize(false);
+            Check(store.Load() == legacy && !before.Contains("\nQ\t"), "upgrade keeps profiles without quick bindings");
+
+            var profile = (Fields)codec.DeserializeObject(legacy);
+            var slots = Enumerable.Range(1, 6).Select(i => new Fields {
+                {"key", i.ToString()}, {"text", ""}, {"cuts", new int[0]}
+            }).ToArray();
+            profile["quick"] = slots;
+            Check(ProfileCodec.Export(codec.Serialize(profile)) == before, "empty quick slots leave all keys and terms unchanged");
+            slots[0]["text"] = "下路没闪等我一起抓";
+            slots[0]["cuts"] = new[] {4,6};
+            slots[1]["key"] = "Ctrl+A";
+            slots[1]["text"] = "集合";
+            slots[2]["key"] = "Alt+0";
+            slots[2]["text"] = "007";
+            slots[3]["key"] = "F12";
+            slots[3]["text"] = new string('好', 48);
+            slots[3]["cuts"] = Enumerable.Range(1, 47).ToArray();
+            slots[4]["key"] = "F5"; // Empty slot must not steal the existing Next binding.
+            string saved = codec.Serialize(profile);
+            store.Save(saved);
+            store.Initialize(true);
+            string runtime = Path.Combine(folder, "matou-user.tsv");
+            string lines = "Q\t1\t下路没闪\t等我\t一起抓\nQ\tCtrl+A\t集合\nQ\tAlt+0\t007\nQ\tF12" +
+                String.Concat(Enumerable.Repeat("\t好", 48)) + "\n";
+            string expected = before.Insert(before.IndexOf("T\tABCD", StringComparison.Ordinal), lines);
+            Check(store.Load() == saved && File.ReadAllText(runtime) == expected, "quick slot order, one or 48 parts and custom keys");
+            Check(DictionaryTransfer.Export(saved, 0) == DictionaryTransfer.Export(legacy, 0),
+                "quick keys and private messages excluded from dictionary sharing");
+
+            Action reject = () => store.Save(codec.Serialize(profile));
+            foreach (var bad in new object[] { null, new object[0], slots.Take(5).ToArray(), slots.Concat(slots).ToArray() })
+            {
+                profile["quick"] = bad;
+                Reject(reject, "invalid quick slot count or type");
+            }
+            profile["quick"] = slots;
+            foreach (string bad in new[] { "6", "F5", "12", "F4", "F13", "A", "Ctrl+a", "Shift+3", "Ctrl+Alt+1", "Ctrl+F8", "1\n" })
+            {
+                slots[0]["key"] = bad;
+                Reject(reject, "invalid, duplicate or conflicting quick key " + bad.Trim());
+            }
+            slots[0]["key"] = "1";
+            foreach (object cuts in new object[] { null, new[] {0}, new[] {9}, new[] {4,4}, new[] {6,4}, new[] {"4"} })
+            {
+                slots[0]["cuts"] = cuts;
+                Reject(reject, "invalid quick cuts " + codec.Serialize(cuts));
+            }
+            slots[0]["cuts"] = new[] {1,2};
+            slots[0]["text"] = "下 路";
+            Reject(reject, "blank quick segment");
+            slots[0]["text"] = "";
+            Reject(reject, "unbound quick slot with cuts");
+            slots[0]["cuts"] = new int[0];
+            foreach (string bad in new[] { " ", "⚡", "a\nb", "a\tb", "a\0b", new string('好',49) })
+            {
+                slots[0]["text"] = bad;
+                Reject(reject, "invalid quick text " + codec.Serialize(bad));
+            }
+            Check(store.Load() == saved && File.ReadAllText(runtime) == expected,
+                "invalid quick binding leaves saved settings and engine snapshot untouched");
+            slots[0]["text"] = "";
+            store.Save(codec.Serialize(profile));
+            Check(File.ReadAllText(runtime) == expected.Replace("Q\t1\t下路没闪\t等我\t一起抓\n", ""),
+                "clearing one binding preserves all other data");
+        }
+
         // An optional argument supplies the actual pre-upgrade export. Never
         // package the old dictionary with the settings program or tests.
         static void Migration(string folder, string legacyExport)
@@ -267,6 +340,7 @@ namespace Matou
             try
             {
                 Run(folder);
+                QuickBindings(Path.Combine(folder, "quick"));
                 DictionaryTransferTest.Run();
                 Migration(Path.Combine(folder, "upgrade"), args.Length == 0 ? null : args[0]);
             }

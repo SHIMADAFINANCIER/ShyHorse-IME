@@ -32,7 +32,7 @@ try {
         'src/candidates/CandidatePipe.cs','src/candidates/GameCandidates.cs','src/candidates/GameCandidateWindow.cs',
         'src/settings/ProfileCodec.cs','src/settings/ProfileStore.cs','src/settings/DictionaryTransfer.cs','src/settings/ProfileGlyphs-16.24.8485056.json',
         'src/settings/SettingsForm.cs','src/settings/Settings.html','src/settings/Settings.css','src/settings/Settings.js',
-        'src/settings/Tutorial.css','src/settings/Tutorial.js',
+        'src/settings/QuickInput.js','src/settings/Tutorial.css','src/settings/Tutorial.js',
         'src/setup/LanguageProfile.cs','src/setup/RimeFiles.cs','src/setup/Confirm.cs','src/setup/Control.cs','src/setup/Uninstall.cs',
         'src/setup/Wizard.cs','src/setup/WizardPayload.cs','src/setup/WelcomeMotion.cs',
         'tests/rime/RimeTest.cs','tests/rime/RunRimeTest.ps1','tests/rime/RimeEngine.lua',

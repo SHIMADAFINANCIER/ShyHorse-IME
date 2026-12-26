@@ -453,12 +453,72 @@ local function confirm_key(env, ctx, code, action, keys)
   return accepted
 end
 
+local function locks_only(mask)
+  return mask == 0 or mask == 2 or mask == 16 or mask == 18
+end
+
+-- Key releases may arrive after the modifier itself was released. Normalize
+-- '!' and '1' to the same physical key, and 'j' and 'J' likewise.
+local function quick_base(code)
+  return key_id(code, modifiers.Shift) % 65536
+end
+
+-- Match the physical number row before KP_0..KP_9 are folded into digits.
+local function quick_id(code, mask)
+  if locks_only(mask) then
+    if (code >= 48 and code <= 57) or (code >= key_codes.F5 and code <= key_codes.F12) then return code end
+  elseif locks_only(mask - modifiers.Shift) then
+    local digit = quick_base(code)
+    if digit >= 48 and digit <= 57 then return digit end
+  elseif locks_only(mask - modifiers.Ctrl) or locks_only(mask - modifiers.Alt) then
+    if (code >= 48 and code <= 57) or (code >= 65 and code <= 90) or (code >= 97 and code <= 122) then
+      return key_id(code, mask)
+    end
+  end
+end
+
+-- Match the two all-chat chords locally. Never rewrite the physical key:
+-- the game still needs the Shift bit on both send and reopen.
+local function all_chat_key(ctx, f, code, mask)
+  if (code ~= 32 and not is_return(code)) or not locks_only(mask - modifiers.Shift) then return false end
+  local dict, action = profile(ctx), key_id(code, mask)
+  for _, bound in pairs(dict.keys) do
+    if action == bound then return false end  -- explicit shortcuts take precedence
+  end
+  if f and (f.phase == 'sent' or f.phase == 'ready') then return true end
+  return code == 32 and auto_enabled(dict) and (not f or f.phase == 'pick' or f.rewritten)
+end
+
 local function process_segments(key, env, app)
   local ctx, f = env.engine.context, env.flow
   local enabled = supported(app) and not ctx:get_option('ascii_mode')
   local code, mask = key.keycode, key.modifier
+  local game = enabled and app == 'league of legends.exe'
+  local id = game and quick_id(code, mask)
+  -- A number may be the first key after editing the profile. Never reload
+  -- in the middle of a candidate menu or an existing queue.
+  if id and not f and not ctx:is_composing() then refresh_profile(env) end
+  local quick = id and profile(ctx).quick[id]
+  if quick then
+    -- Remember selection digits too: a held '1' must not type the shortcut
+    -- immediately after choosing candidate 1. Expire a missing key-up.
+    local now = os.clock()
+    local base = quick_base(code)
+    local held = env.quick_down == base and now - env.quick_time < 1.25
+    env.quick_down, env.quick_time = base, now
+    if ctx:is_composing() then
+      quick = nil
+    elseif not f then
+      if held then return accepted end
+      return start_queue(env, ctx, app, quick)
+    end
+  elseif code < 0xffe1 or code > 0xffee then
+    env.quick_down = nil
+  end
   if code >= 0xffb0 and code <= 0xffb9 then code = code - 0xffb0 + 48 end
-  local modified = mask ~= 0 and mask ~= 2 and mask ~= 16 and mask ~= 18
+  local all_chat = game and all_chat_key(ctx, f, code, mask)
+  if all_chat then mask = 0 end
+  local modified = not locks_only(mask)
   if enabled and ctx:is_composing() and (code == 0xff52 or code == 0xff54 or
       code == 0xff55 or code == 0xff56 or code == 45 or code == 61) then
     env.manual_raw = ctx.input
@@ -470,13 +530,15 @@ local function process_segments(key, env, app)
     local draft = f.phase == 'pick' or f.phase == 'confirm'
     local age = os.difftime(os.time(), f.time)
     local binding = action == keys.undo or action == keys.commit or action == keys.split or action == keys.next
-    if not enabled or f.app ~= app or action == keys.cancel or (modified and not binding) or age >= 60 or age < 0 or
+    if not enabled or f.app ~= app or action == keys.cancel or (modified and not binding and not quick) or age >= 60 or age < 0 or
        (not draft and ctx:is_composing()) then
       stop_flow(env, ctx)
       if draft then ctx:clear() end
       if action == keys.cancel and f.app == app then return accepted end
       return noop
     end
+    -- Another quick key must not replace, advance or cancel the pending queue.
+    if quick and not draft and not binding then return accepted end
     if not draft then return pending_key(env, ctx, code, action, keys) end
     if action == keys.undo then
       local prev = table.remove(f.history)
@@ -507,6 +569,7 @@ local function process_segments(key, env, app)
     local queue = seg and space_plan(env, ctx, seg)
     if queue then return start_queue(env, ctx, app, queue) end
   end
+  if all_chat then return noop end  -- no advertised rewrite: keep native Shift+Space
   if code == 32 or (code >= 49 and code <= 48 + env.page_size) then return take_choice(env, ctx, app, code) end
   if f and code ~= 0xff52 and code ~= 0xff54 and code ~= 0xff55 and code ~= 0xff56 and
       code ~= 45 and code ~= 61 then

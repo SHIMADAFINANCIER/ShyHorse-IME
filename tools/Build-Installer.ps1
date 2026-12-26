@@ -52,6 +52,7 @@ try {
         'src\candidates\GameCandidates.cs','src\settings\SettingsForm.cs',"/r:$setup\Microsoft.Web.WebView2.Core.dll",
         "/r:$setup\Microsoft.Web.WebView2.WinForms.dll",'/resource:src\settings\Settings.html,Settings.html',
         '/resource:src\settings\Settings.css,Settings.css','/resource:src\settings\Settings.js,Settings.js',
+        '/resource:src\settings\QuickInput.js,QuickInput.js',
         '/resource:src\settings\Tutorial.css,Tutorial.css','/resource:src\settings\Tutorial.js,Tutorial.js',
         '/resource:assets\TutorialMenu.png,TutorialMenu.png','/resource:assets\ShyHorseLaugh.png,ShyHorseLaugh.png',
         '/resource:assets\TutorialLibrary.png,TutorialLibrary.png','/resource:assets\TutorialPinyin.png,TutorialPinyin.png',

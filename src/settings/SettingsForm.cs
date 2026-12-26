@@ -93,6 +93,7 @@ namespace Matou
             string html = Encoding.UTF8.GetString(Resource("Settings.html"))
                 .Replace("/*SETTINGS_CSS*/", css)
                 .Replace("/*TUTORIAL_JS*/", tutorial ? Encoding.UTF8.GetString(Resource("Tutorial.js")) : "")
+                .Replace("/*QUICK_INPUT_JS*/", Encoding.UTF8.GetString(Resource("QuickInput.js")))
                 .Replace("/*SETTINGS_JS*/", Encoding.UTF8.GetString(Resource("Settings.js")));
             return Encoding.UTF8.GetBytes(html);
         }

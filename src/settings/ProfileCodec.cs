@@ -237,9 +237,44 @@ namespace Matou
             object grid;
             if (item.TryGetValue("grid", out grid)) CheckGrid(grid, word, text);
 
+            if (!protect) output.Append("W\t").Append(word).Append('\t').Append(text);
+            WriteSegments(output, text, cuts, split, protect);
+            if (!protect) output.Append('\n');
+        }
+
+        // Quick bindings belong to this profile, not to any shared dictionary.
+        // Unassigned slots reserve no key in the engine.
+        static void WriteQuick(object[] slots, object[] keys, StringBuilder output)
+        {
+            Check(slots.Length == 6, "快速输入需保留 6 个按键位置。");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in slots)
+            {
+                var slot = value as Fields;
+                string key = Value<string>(slot, "key"), text = Value<string>(slot, "text");
+                var cuts = Value<object[]>(slot, "cuts");
+                Check(Regex.IsMatch(key, @"\A(?:[0-9]|F(?:[5-9]|1[0-2])|(?:Ctrl|Alt)\+[A-Z0-9])\z"),
+                    "快速输入可用单个数字、F5～F12 或 Ctrl、Alt 加字母或数字。");
+                Check(seen.Add(key), "快速输入按键重复，请修改 " + key + "。");
+                if (text.Length == 0)
+                {
+                    Check(cuts.Length == 0, "空白绑定不能设置分段。");
+                    continue;
+                }
+                Check(!keys.Contains(key), key + " 已绑定到分段快捷键，请换一个按键。");
+                Check(text.Length <= 48 && !String.IsNullOrWhiteSpace(text) && !text.Any(Char.IsControl),
+                    "快速输入内容需为 1～48 个字，不能包含换行或控制字符。");
+                ValidateText(text);
+                output.Append("Q\t").Append(key);
+                WriteSegments(output, text, cuts, true, false);
+                output.Append('\n');
+            }
+        }
+
+        static void WriteSegments(StringBuilder output, string text, object[] cuts, bool split, bool protect)
+        {
             // All accepted HUD code points are BMP characters without combining
             // sequences. Thus editor grapheme positions are also UTF-16 offsets.
-            if (!protect) output.Append("W\t").Append(word).Append('\t').Append(text);
             int last = 0;
             foreach (var point in cuts)
             {
@@ -248,7 +283,6 @@ namespace Matou
                 last = (int)point;
             }
             if (split) WriteSegment(output, text, last, text.Length, protect);
-            if (!protect) output.Append('\n');
         }
 
         static void WriteSegment(StringBuilder output, string text, int start, int end, bool protect)
@@ -323,7 +357,9 @@ namespace Matou
             // Legacy profiles and snapshots omit this flag and default to enabled.
             if (root.ContainsKey("autoSegment") && !Value<bool>(root, "autoSegment"))
                 output.Append("A\t0\n");
-            CheckKeys(Value<object[]>(root, "keys"), output);
+            var keys = Value<object[]>(root, "keys");
+            CheckKeys(keys, output);
+            if (root.ContainsKey("quick")) WriteQuick(Value<object[]>(root, "quick"), keys, output);
             WriteDictionary(root, output);
             string tsv = output.ToString();
             Check(Utf8.GetByteCount(tsv) <= MaxBytes, "词库超过 8 MB。");

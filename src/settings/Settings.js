@@ -23,7 +23,7 @@
   const defaultMsg = '设置和词库仅保存在本机。';
   const origin = defaults.anchor;
   let profile, records = [], groupList = [], pending = null;
-  let tutorial, openTutorial;
+  let tutorial, openTutorial, quick;
   let anchor, positionDraft, lastPage = 'library', preferenceDraft, normalDraft, autoDraft;
   let changed = false, formDirty = false, editorDirty = false;
   let previewSeq = 0;
@@ -195,6 +195,8 @@
     acts.append(btn('留在本页', () => info()), btn('放弃修改', discard));
     if (revision)
       acts.append(btn('保存并继续', () => saveOrder(discard), 'gold-btn'));
+    else if (page === 'quick' && quick.canSave())
+      acts.append(btn('保存并继续', () => quick.save(discard), 'gold-btn'));
   }
 
   function updateForm(changed) {
@@ -1042,6 +1044,8 @@
               info('该快捷键已被输入法或系统使用。');
             else if (!valid)
               info('请使用功能键，字母和数字需要搭配 Ctrl 或 Alt。');
+            else if (profile.quick?.some(slot => slot.text && slot.key === key))
+              info('该按键已用于快速输入，请先解除绑定或换一个按键。');
             else if (values.some((v, j) => key === v && i !== j &&
               !((i === 5 && j === 1) || (i === 1 && j === 5)))) {
               info('快捷键冲突，请换一个按键。');
@@ -1084,7 +1088,8 @@
     page = p;
     many('[data-page]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.page === p)));
     lib.hidden = p !== 'library';
-    other.hidden = !lib.hidden;
+    other.hidden = p === 'library' || p === 'quick';
+    find('.quick-page').hidden = find('.quick-actions').hidden = p !== 'quick';
     if (p === 'keys' || p === 'general')
       preferenceDraft = [...profile[p]];
     if (p === 'general') {
@@ -1094,7 +1099,12 @@
     if (p === 'position')
       positionDraft = { ...anchor };
     info();
-    if (lib.hidden)
+    if (p === 'quick') {
+      quick ??= createQuickInput({ home, getProfile: () => profile, leave, updateForm, persist, info,
+        letters, missingList, keyName, displayKey, mk, btn, small });
+      quick.open();
+    }
+    else if (lib.hidden)
       otherPage();
     else
       render();

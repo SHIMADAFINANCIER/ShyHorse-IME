@@ -202,7 +202,11 @@ local function update(env, ctx)
 end
 
 local function segments(key, env)
-  if redispatching or key:release() then return noop end
+  if redispatching then return noop end
+  if key:release() then
+    if env.quick_down and env.quick_down == quick_base(key.keycode) then env.quick_down = nil end
+    return noop
+  end
   local ctx = env.engine.context
   local ok, result = pcall(process_segments, key, env, client(ctx))
   if ok and result == noop and not ctx:is_composing() and not env.flow and
@@ -230,11 +234,17 @@ local function init(env)
   env.menu_subscription = env.engine.context.update_notifier:connect(function(ctx)
     if not pcall(update, env, ctx) then disconnect(env) end
   end)
+  -- In English mode ascii_composer can finish a key before segments sees
+  -- it. Drop pending text at the switch so it cannot resurface on Space.
+  env.mode_subscription = env.engine.context.option_update_notifier:connect(function(ctx, name)
+    if name == 'ascii_mode' and env.flow and ctx:get_option(name) then stop_flow(env, ctx) end
+  end)
 end
 
 local function fini(env)
   if env.profile_id then snapshots[env.profile_id] = nil end
   if env.menu_subscription then env.menu_subscription:disconnect() end
+  if env.mode_subscription then env.mode_subscription:disconnect() end
   env.flow, env.report = nil, nil
   disconnect(env)
 end
