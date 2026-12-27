@@ -24,7 +24,7 @@ namespace Matou
         static string ReleaseNumber()
         {
             var version = typeof(GameCandidates).Assembly.GetName().Version;
-            return version.ToString(version.Build > 0 ? 3 : 2) + " 内测版";
+            return version.ToString(version.Build > 0 ? 3 : 2) + " 正式版";
         }
 
         static string Id(string part)
@@ -167,13 +167,16 @@ namespace Matou
         }
 
         // Always merge a tray toggle with the most recently saved dictionary.
-        internal static void SaveSwitch(ProfileStore store, int index, bool value)
+        internal static void SaveSwitch(ProfileStore store, int index, bool value, Action<string, string> saved = null)
         {
             var serializer = Serializer();
-            var data = serializer.Deserialize<Dictionary<string, object>>(store.Load());
+            var before = store.Load();
+            var data = serializer.Deserialize<Dictionary<string, object>>(before);
             var flags = (System.Collections.IList)data["general"];
             flags[index] = value;
-            store.Save(serializer.Serialize(data));
+            var after = serializer.Serialize(data);
+            store.Save(after, before);
+            if (saved != null) saved(before, after);
         }
 
         static int Percent(Dictionary<string,object> anchor, string key, int fallback)
@@ -323,6 +326,12 @@ namespace Matou
                     });
                     e.Graphics.DrawLine(pen, x, mid - d / 2, x, mid + d);
                 }
+                else if (item.Name == "updates")
+                {
+                    e.Graphics.DrawArc(pen, x - d, mid - d, 2 * d, 2 * d, 0, 285);
+                    e.Graphics.DrawLines(pen, new[] { new Point(x - d / 3, mid - d / 2),
+                        new Point(x + d / 3, mid - d), new Point(x - d / 4, mid - d * 3 / 2) });
+                }
                 else if (item == e.ToolStrip.Items[e.ToolStrip.Items.Count - 1])
                 {
                     e.Graphics.DrawArc(pen, x - d, mid - d, 2 * d, 2 * d, -60, 300);
@@ -355,6 +364,7 @@ namespace Matou
         readonly Control dispatcher = new Control();
         readonly CandidatePipe channel;
         readonly NotifyIcon tray;
+        readonly ReleaseUpdates updates;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
@@ -436,10 +446,15 @@ namespace Matou
             menu.Items.Add(enabled);
             segments.Click += delegate { SaveSwitch(1, segments.Checked); };
             menu.Items.Add(segments);
+            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · " + GameCandidates.Release };
+            if (key != null) updates = new ReleaseUpdates(menu, tray, delegate {
+                Rectangle area;
+                return tutorialForm != null || TryGameBounds(out area);
+            });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出候选窗", null, delegate { RequestExit(); });
             TrayRenderer.Apply(menu, icon);
-            tray = new NotifyIcon { Icon=icon, ContextMenuStrip=menu, Text="马头输入法 · " + GameCandidates.Release, Visible=key != null };
+            tray.Visible = key != null;
             tray.MouseClick += delegate(object sender, MouseEventArgs args) { if (args.Button == MouseButtons.Left) ShowDemo(); };
             clock.Interval = 250;
             clock.Tick += Tick;
@@ -469,10 +484,11 @@ namespace Matou
         {
             try
             {
-                CandidateOptions.SaveSwitch(new ProfileStore(), index, value);
-                ReloadOptions();
-                if (settingsForm != null && !settingsForm.IsDisposed)
-                    settingsForm.SyncGeneral((bool[])options.General.Clone());
+                CandidateOptions.SaveSwitch(new ProfileStore(), index, value, (before, after) => {
+                    ReloadOptions();
+                    if (settingsForm != null && !settingsForm.IsDisposed)
+                        settingsForm.SyncGeneral((bool[])options.General.Clone(), before, after);
+                });
             }
             catch (Exception ex)
             {
@@ -781,6 +797,7 @@ namespace Matou
             {
                 disposed = true;
                 clock.Stop(); clock.Dispose();
+                if (updates != null) updates.Dispose();
                 if (channel != null) channel.Dispose();
                 if (settingsForm != null) settingsForm.Dispose();
                 if (tutorialForm != null) tutorialForm.Dispose();

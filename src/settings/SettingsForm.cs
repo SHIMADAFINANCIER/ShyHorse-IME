@@ -1,12 +1,16 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Fields = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Matou
 {
@@ -35,7 +39,13 @@ namespace Matou
         // supply a private text buffer and never change the desktop clipboard.
         internal Func<string> ReadLibraryText = () => Clipboard.GetText(TextDataFormat.UnicodeText);
         internal Action<string> WriteLibraryText = text => Clipboard.SetText(text, TextDataFormat.UnicodeText);
+        internal CloudClient Cloud = new CloudClient(Encoding.UTF8.GetString(Resource("CloudBaseUrl.txt")).Trim());
+        CancellationTokenSource cloudRequest;
+        object[] squareEntries = new object[0];
+        DictionaryTransfer.SquarePlan importPlan;
+        string importTicket;
         bool dirty, loaded;
+        string displayedProfile;
         internal bool TutorialReady { get; private set; }
         internal bool TutorialFailed { get; private set; }
         internal event Action TutorialShown;
@@ -89,11 +99,16 @@ namespace Matou
         byte[] Page()
         {
             string css = Encoding.UTF8.GetString(Resource("Settings.css"));
+            if (!tutorial) css += "\n" + Encoding.UTF8.GetString(Resource("Cloud.css"));
+            if (!tutorial) css += "\n" + Encoding.UTF8.GetString(Resource("MergeDialog.css"));
             if (tutorial) css += "\n" + Encoding.UTF8.GetString(Resource("Tutorial.css"));
             string html = Encoding.UTF8.GetString(Resource("Settings.html"))
                 .Replace("/*SETTINGS_CSS*/", css)
                 .Replace("/*TUTORIAL_JS*/", tutorial ? Encoding.UTF8.GetString(Resource("Tutorial.js")) : "")
                 .Replace("/*QUICK_INPUT_JS*/", Encoding.UTF8.GetString(Resource("QuickInput.js")))
+                .Replace("/*CLOUD_JS*/", tutorial ? "" : Encoding.UTF8.GetString(Resource("Cloud.js")))
+                .Replace("/*MERGE_JS*/", tutorial ? "" : Encoding.UTF8.GetString(Resource("LibraryMerge.js"))
+                    + "\n" + Encoding.UTF8.GetString(Resource("MergeDialog.js")))
                 .Replace("/*SETTINGS_JS*/", Encoding.UTF8.GetString(Resource("Settings.js")));
             return Encoding.UTF8.GetBytes(html);
         }
@@ -178,8 +193,9 @@ namespace Matou
             status.BringToFront();
         }
 
-        internal void SyncGeneral(bool[] values)
+        internal void SyncGeneral(bool[] values, string before, string after)
         {
+            if (displayedProfile == before) displayedProfile = after;
             if (loaded && !IsDisposed) Reply(new { type = "general", general = values });
         }
 
@@ -188,6 +204,15 @@ namespace Matou
         sealed class Request
         {
             public string type { get; set; }
+            public string requestId { get; set; }
+            public int page { get; set; }
+            public string query { get; set; }
+            public string sort { get; set; }
+            public string[] ids { get; set; }
+            public string newName { get; set; }
+            public string ticket { get; set; }
+            public string word { get; set; }
+            public object selection { get; set; }
             public int? groupId { get; set; }
             public bool value { get; set; }
             public object profile { get; set; }
@@ -200,7 +225,7 @@ namespace Matou
             public string autoPreview { get; set; }
             public bool allowOriginal { get; set; }
             public string phase { get; set; }
-            public int index { get; set; }
+            public int? index { get; set; }
             public int total { get; set; }
             public string text { get; set; }
             public string detail { get; set; }
@@ -211,7 +236,117 @@ namespace Matou
             browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(response));
         }
 
-        void MessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+        // Only entries validated on the last displayed page are eligible for
+        // import. The WebView chooses IDs, never the content or the statistics.
+        object[] SelectedEntries(string[] ids)
+        {
+            if (ids == null || ids.Length < 1 || ids.Length > 10 || ids.Distinct().Count() != ids.Length)
+                throw new InvalidDataException("请选择本页要导入的方案。");
+            var rows = squareEntries.Cast<Fields>().Where(row => ids.Contains((string)row["id"])).ToArray();
+            if (rows.Length != ids.Length) throw new InvalidDataException("词条已变化，请刷新后重新选择。");
+            return rows;
+        }
+
+        void ClearPreview()
+        {
+            importPlan = null;
+            importTicket = null;
+        }
+
+        async Task CloudMessage(Request request)
+        {
+            if (tutorial || String.IsNullOrEmpty(request.requestId) || request.requestId.Length > 80) return;
+            if (cloudRequest != null) cloudRequest.Cancel();
+            ClearPreview();
+            using (var current = new CancellationTokenSource())
+            {
+                cloudRequest = current;
+                object data = null;
+                string error = null;
+                try
+                {
+                    if (request.type == "cloudList")
+                    {
+                        squareEntries = new object[0];
+                        var result = await Cloud.ListAsync(request.page, request.query, request.sort, current.Token);
+                        current.Token.ThrowIfCancellationRequested();
+                        squareEntries = (object[])result["items"];
+                        data = result;
+                    }
+                    else
+                    {
+                        var snapshot = await Task.Run(() => store.Load(), current.Token);
+                        current.Token.ThrowIfCancellationRequested();
+                        if (displayedProfile != snapshot)
+                            throw new InvalidDataException("本机词库或设置已更改，请重新打开设置后再操作。");
+                        if (request.type == "cloudUpload")
+                        {
+                            var selection = request.selection == null ? null : json.Serialize(request.selection);
+                            data = await Cloud.UploadAsync(snapshot, request.groupId, request.word, selection, current.Token);
+                        }
+                        else
+                        {
+                            var rows = SelectedEntries(request.ids);
+                            var plan = await Task.Run(() => DictionaryTransfer.SquarePreview(snapshot, rows,
+                                request.groupId ?? -1, request.newName), current.Token);
+                            current.Token.ThrowIfCancellationRequested();
+                            if (displayedProfile != snapshot)
+                                throw new InvalidDataException("本机词库或设置已更改，请重新预览。");
+                            if (plan.ids.Length != 0)
+                            {
+                                importPlan = plan;
+                                importTicket = Guid.NewGuid().ToString("N");
+                            }
+                            data = new { ticket = importTicket, plan.groupId, plan.name, plan.ids, plan.duplicates,
+                                plan.conflicts, plan.extraNames, plan.hasProtected };
+                        }
+                    }
+                }
+                catch (InvalidDataException ex) { error = ex.Message; }
+                catch (OperationCanceledException) { error = "云端请求超时，请稍后重试。"; }
+                catch (Exception) { error = "词条广场操作失败，请检查连接或重新打开设置。"; }
+                finally { if (cloudRequest == current) cloudRequest = null; }
+                if (!current.IsCancellationRequested && !IsDisposed && !Disposing && !browser.IsDisposed)
+                    Reply(new { type = "cloudResult", request.requestId, action = request.type, data, error });
+            }
+        }
+
+        async Task CommitSquare(string ticket)
+        {
+            if (tutorial) return;
+            if (importPlan == null || ticket != importTicket)
+                throw new InvalidDataException("预览已过期，请重新选择词条。");
+            var plan = importPlan;
+            ClearPreview();
+            // Merge just the dictionary into the current native snapshot. A tray
+            // toggle while the preview was open must not be rolled back.
+            var profile = (Fields)json.DeserializeObject(displayedProfile);
+            profile["groups"] = plan.groups;
+            profile["records"] = plan.records;
+            string next = json.Serialize(profile);
+            store.Save(next, displayedProfile);
+            displayedProfile = next;
+            dirty = false;
+            // The ticket is consumed exactly once. Only the successfully saved
+            // IDs are sent, using the same event ID for any network retry.
+            var report = Cloud.CountAsync(ticket, plan.ids, CancellationToken.None);
+            Reply(new { type = "saved", ticket, plan.groups, plan.records });
+            if (changed != null) changed();
+            try { await report; }
+            catch (Exception)
+            {
+                if (!IsDisposed && !Disposing && !browser.IsDisposed)
+                    Reply(new { type = "cloudCountError", ticket });
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && cloudRequest != null) cloudRequest.Cancel();
+            base.Dispose(disposing);
+        }
+
+        async void MessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
             if (IsDisposed || args.Source != Address || browser.CoreWebView2.Source != Address) return;
             Request request = null;
@@ -226,8 +361,11 @@ namespace Matou
                         if (tutorial)
                             Reply(new { type = "profile", tutorial = true, glyphs = json.DeserializeObject(ProfileCodec.Glyphs) });
                         else
-                            Reply(new { type = "profile", profile = json.DeserializeObject(store.Load()),
+                        {
+                            displayedProfile = store.Load();
+                            Reply(new { type = "profile", profile = json.DeserializeObject(displayedProfile),
                                         glyphs = json.DeserializeObject(store.Glyphs()) });
+                        }
                         loaded = true;
                         status.Hide();
                         browser.Focus();
@@ -241,6 +379,14 @@ namespace Matou
                         break;
                     case "closeTutorial":
                         if (tutorial) BeginInvoke(new Action(Close));
+                        break;
+                    case "cloudList":
+                    case "cloudPreview":
+                    case "cloudUpload":
+                        await CloudMessage(request);
+                        break;
+                    case "cloudCommit":
+                        await CommitSquare(request.ticket);
                         break;
                     case "exportLibrary":
                         if (tutorial) return;
@@ -257,7 +403,10 @@ namespace Matou
                         break;
                     case "save":
                         if (tutorial) return;
-                        store.Save(json.Serialize(request.profile));
+                        ClearPreview();
+                        var next = json.Serialize(request.profile);
+                        store.Save(next, displayedProfile);
+                        displayedProfile = next;
                         dirty = false;
                         Reply(new { type = "saved" });
                         if (changed != null) changed();
@@ -274,6 +423,7 @@ namespace Matou
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing || browser.IsDisposed) return;
                 if (!loaded) Fail("无法读取个人词库，原文件已保留。\r\n" + ex.Message);
                 else if (request != null && (request.type == "previewLibrary" || request.type == "exportLibrary"))
                     Reply(new { type = "error", message = ex is ExternalException

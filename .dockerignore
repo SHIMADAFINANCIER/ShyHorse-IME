@@ -1,0 +1,6 @@
+**
+!server/CloudApi.csproj
+!server/*.cs
+!src/settings/ProfileGlyphs-16.24.8485056.json
+!deploy/Admin/Admin.csproj
+!deploy/Admin/Program.cs

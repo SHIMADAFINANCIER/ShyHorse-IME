@@ -73,13 +73,14 @@ namespace Matou
             store.Save(disabled);
             store.Initialize(true);
             string off = File.ReadAllText(runtime);
+            Reject(() => store.Save(enabled, fixture), "stale import snapshot refused while saving");
             Check(store.Load() == disabled && off == original.Replace("N\t2\n", "N\t2\nA\t0\n"),
                 "disabled autoSegment survives upgrade without changing words, cuts or keys");
             foreach (string invalid in new[] { "null", "0", "1", "\"false\"", "[]", "{}" })
                 Reject(() => store.Save(fixture.Insert(1, "\"autoSegment\":" + invalid + ",")), "invalid autoSegment: " + invalid);
             Check(File.ReadAllText(json) == disabled && File.ReadAllText(runtime) == off,
                 "invalid autoSegment leaves both snapshots intact");
-            store.Save(enabled);
+            store.Save(enabled, disabled);
             Check(File.ReadAllText(runtime) == original && File.ReadAllText(backup) == disabled,
                 "re-enabling autoSegment removes only its runtime override");
             foreach (int count in Enumerable.Range(1,6))
@@ -243,6 +244,11 @@ namespace Matou
             store.Initialize(true);
             Check(store.Load() == revised && File.ReadAllText(json + ".bak") == prior,
                 "repeat upgrade preserves previous example backup");
+            var merged = prior.Replace("\"name\":\"推荐词库\"", "\"name\":\"推荐词库\",\"merged\":true");
+            store.Save(merged);
+            store.Initialize(true);
+            Check(merged != prior && store.Load() == merged && !DictionaryTransfer.Export(merged, 2).Contains("\"merged\""),
+                "merged library survives migration without sharing local metadata");
             foreach (var edit in new[] {
                 prior.Replace("你加里仁身体健康","你家里人很健康"),
                 prior.Replace("\"cuts\":[]","\"cuts\":[4]").Replace("\"enabled\":false","\"enabled\":true"),

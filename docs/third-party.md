@@ -38,6 +38,14 @@
 - [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) 提供 Windows 窗体、绘图等系统组件。图标制作工具及旧版剪贴板工具还使用 WPF。
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 提供设置页面所需的浏览器运行环境。它单独安装和更新，适用微软的运行时许可。
 
+## 可选的云端服务
+
+Windows 安装程序只附带服务端项目源码，使用者无需在个人电脑上安装数据库或 Docker。运营者可单独制作带 Linux 镜像的离线部署包，供自己的服务器导入。请将含镜像的部署包与面向用户的客户端分开保管，保留镜像和组件原有声明。服务依赖包括以下项目。
+
+- [ASP.NET Core 与 .NET 运行时镜像](https://github.com/dotnet/dotnet-docker) 运行服务和管理工具。
+- [MongoDB .NET 驱动](https://github.com/mongodb/mongo-csharp-driver) 连接 [MongoDB Community](https://www.mongodb.com/legal/licensing/server-side-public-license) 数据库。
+- [Caddy](https://github.com/caddyserver/caddy) 提供 HTTPS 和反向代理。
+
 ## 字体和词表
 
 [对局字形范围表](../src/settings/ProfileGlyphs-16.24.8485056.json) 记录国服 16.24.8485056 版本聊天字体的 Unicode 码位范围，供编辑词条时提示缺字。安装程序不包含游戏字体文件。

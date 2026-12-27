@@ -1,0 +1,103 @@
+:root:has(.merge-dialog[open]) {overflow:hidden}
+/* Put the command before the list so it stays within reach in a long library. */
+#shy-dict-studio .lib-frame {
+  .group-heading {
+    display:flex; align-items:center; justify-content:space-between; gap:3px;
+    margin:-3px 0 7px;
+  }
+  .group-heading .label {padding:3px 0 3px 8px}
+  .group-heading .merge-group {
+    display:inline-flex; align-items:center; justify-content:center; gap:5px;
+    border-color:#31656b; background:#09232d; color:#8ce1dc;
+    min-height:28px; font-size:13px; padding:3px 7px;
+  }
+  .merge-group::before {
+    content:""; width:14px; height:14px; background:currentColor;
+    clip-path:polygon(0 9%,28% 9%,54% 44%,75% 44%,60% 27%,71% 18%,100% 50%,71% 82%,60% 73%,75% 56%,54% 56%,28% 91%,0 91%,0 78%,22% 78%,43% 50%,22% 22%,0 22%);
+  }
+  .merge-dialog {
+    width:min(770px,95vw); max-width:95vw; max-height:94vh; padding:0;
+    border:1px solid #ad8c50; color:#ede4cf; background:#061722;
+    box-shadow:0 18px 60px #000a; font-size:14px; overflow-wrap:anywhere;
+  }
+  .merge-dialog[open] {display:flex; flex-direction:column}
+  .merge-dialog::backdrop {background:rgb(0 9 16 / 76%)}
+  .merge-dialog>header {
+    padding:11px 16px 11px 21px; border-bottom:1px solid #756139;
+    background:linear-gradient(100deg,#10303c,#061722);
+  }
+  .merge-dialog h3 {font-size:18px}
+  .merge-dialog .merge-close {font-size:21px; line-height:1; padding:0; min-width:32px}
+  .merge-body {display:grid; grid-template-columns:35% minmax(0,1fr); overflow:auto}
+  .merge-picker,.merge-preview {min-width:0; padding:18px 20px}
+  .merge-picker {background:#04131d; border-right:1px solid var(--libLine)}
+  .merge-picker>label,.merge-selection span {font-weight:600; color:var(--libWhite)}
+  .merge-dialog .merge-target {margin-top:8px; color:#f5d996; text-overflow:ellipsis}
+  .merge-selection {margin:13px 0 5px}
+  .merge-selection button {padding:3px 4px; color:#68d9d2; font-size:13px}
+  .merge-sources {overflow:auto; min-height:146px; max-height:min(320px,43vh)}
+  .merge-sources label {
+    display:grid; align-items:center; grid-template-columns:auto 1fr auto; gap:9px;
+    min-height:43px; padding:7px 9px; cursor:pointer;
+    border:1px solid transparent; border-bottom-color:#1c343e; color:#c8d1cc;
+  }
+  .merge-sources label:hover {background:#0b2431}
+  .merge-sources label:has(:checked) {color:#fff0cc; border-color:#315659; background:#0d303b}
+  .merge-sources label:has(:checked) small,.merge-total {color:var(--libCyan)}
+  .merge-total,.merge-result {font-variant-numeric:tabular-nums}
+  .merge-preview .transfer-counts {
+    padding:14px 0; border-block:1px solid #304c54; margin:14px 0;
+    background:#081f2b;
+  }
+  .merge-preview .transfer-counts div:first-child strong {color:var(--libCyan)}
+  .merge-preview .transfer-counts div:nth-child(2) strong {color:#edd099}
+  .merge-preview .transfer-counts div:last-child strong {color:#b2c2c5}
+  .merge-result {display:grid; gap:5px; line-height:1.65; color:#d7e0d8}
+  .merge-result b {color:#f7d894}
+  .merge-result small {font-size:13px; max-height:70px; overflow:auto}
+  .merge-conflicts {margin-top:15px; padding-top:12px; border-top:1px solid #30464b}
+  .merge-warning {color:#eeb982}
+  .merge-list {margin-top:7px; max-height:min(245px,33vh); overflow:auto}
+  .merge-list details {border-block-end:1px solid #1b3540; background:#071e2a}
+  .merge-list summary {padding:8px 10px; cursor:pointer; color:#e8cd9c}
+  .merge-list summary:hover {background:#10313d}
+  .merge-list summary small {margin-left:10px; color:#c8c8bc}
+  .merge-version {padding:6px 12px; background:#04151e; border-top:1px solid #25414a}
+  .merge-version strong {font-size:13px; margin-right:10px}
+  .merge-version:last-child strong {color:var(--libCyan)}
+  .merge-phrase {margin-top:4px; white-space:pre-wrap; color:#e7d9c0}
+  .merge-grid {display:flex; gap:4px; flex-wrap:wrap; margin-top:5px; text-align:center}
+  .merge-grid>div {max-width:100%}
+  .merge-grid span {display:block; padding:2px 6px; color:#a5e372; background:#112920; font-size:13px}
+  .merge-grid span+span {color:#ff8c85; background:#2b1d24}
+  .merge-choices {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 10px}
+  .merge-choices>* {min-width:0}
+  .merge-conflicts .lib-flag {cursor:pointer; margin:12px 0 5px; flex-wrap:nowrap}
+  .merge-conflicts input {flex:none}
+  .merge-explain {color:var(--libMute); font-size:13px; line-height:1.6}
+  .merge-conflicts:has(:checked) .merge-explain {color:#ffc68e}
+  .merge-dialog>footer {border-top:1px solid #655a41; padding:12px 20px; background:#081e29}
+  .merge-dialog>footer small {flex:1; min-width:130px; font-size:13px}
+  .merge-dialog>footer .lib-inline {margin-left:auto; gap:12px}
+  .merge-dialog>footer button {font-size:14px; min-width:60px}
+}
+@container(max-width:850px) {
+  #shy-dict-studio .lib-frame .group-heading {margin:0}
+}
+@media(max-width:700px) {
+  #shy-dict-studio .lib-frame .merge-body {display:block}
+  #shy-dict-studio .lib-frame .merge-picker {border:0; border-bottom:1px solid var(--libLine)}
+  #shy-dict-studio .lib-frame .merge-sources {min-height:0; max-height:134px}
+  #shy-dict-studio .lib-frame .merge-selection {margin:6px 0 2px}
+}
+@media(max-width:700px), (max-height:520px) {
+  #shy-dict-studio .lib-frame {
+    .merge-dialog>header,.merge-dialog>footer {padding:6px 12px}
+    .merge-picker,.merge-preview {padding:10px 12px}
+    .merge-preview .transfer-counts {padding:6px 0; margin:8px 0}
+    .merge-dialog>footer .lib-inline {gap:4px}
+    .merge-dialog>footer small {font-size:12px}
+    .merge-sources label {min-height:35px; padding:5px}
+    .merge-list {max-height:none}
+  }
+}

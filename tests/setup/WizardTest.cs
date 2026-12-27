@@ -477,7 +477,7 @@ internal static class WizardTest
     }
 
     // Verify the exact executable produced for distribution without invoking its entry point.
-    static void CheckEmbeddedFiles(string path)
+    static void CheckEmbeddedFiles(string path, string expectedCloud)
     {
         var installer = Assembly.Load(File.ReadAllBytes(path));
         foreach (string name in new[] { "ShyHorseNod.png", "ShyHorseLaugh.png" })
@@ -507,7 +507,7 @@ internal static class WizardTest
                         Require(script.IndexOf(download, StringComparison.OrdinalIgnoreCase) < 0,
                             "Unexpected download in " + file + ": " + download);
                 }
-                foreach (var name in new[] { "matou-profile.json", "matou-user.tsv", "*.cmd" })
+                foreach (var name in new[] { "matou-profile.json", "matou-user.tsv", "*.cmd", ".env", "*.key", "images.tar" })
                     Require(Directory.GetFiles(root, name, SearchOption.AllDirectories).Length == 0, "Unexpected package entry " + name);
                 Require(!Directory.Exists(Path.Combine(root,@"source\lexicon\variants")) &&
                         !Directory.Exists(Path.Combine(root,@"source\lexicon\phrases")),
@@ -516,6 +516,17 @@ internal static class WizardTest
                 {
                     var app = Assembly.Load(File.ReadAllBytes(file));
                     var assembly = typeof(WizardTest).Assembly;
+                    if (Path.GetFileName(file) == "MatouCandidates.exe")
+                    {
+                        foreach (var resource in new[] { "Cloud.js", "Cloud.css", "CloudBaseUrl.txt" })
+                            Require(app.GetManifestResourceInfo(resource) != null, "Missing cloud resource " + resource);
+                        using (var origin = new StreamReader(app.GetManifestResourceStream("CloudBaseUrl.txt")))
+                        {
+                            var actual = origin.ReadToEnd().Trim();
+                            Require(expectedCloud == null || actual == expectedCloud, "Cloud origin mismatch");
+                            Console.WriteLine("PASS embedded cloud origin: " + (actual == "" ? "not configured" : actual));
+                        }
+                    }
                     Require(app.GetName().Version == assembly.GetName().Version, "Version mismatch in " + file);
                     foreach (var name in new[] { "ShyHorse.png", "Mafu.ico" })
                     using (var original = assembly.GetManifestResourceStream(name))
@@ -538,9 +549,9 @@ internal static class WizardTest
     {
         try
         {
-            if (args.Length == 2 && args[0] == "--verify-package")
+            if ((args.Length == 2 || args.Length == 3) && args[0] == "--verify-package")
             {
-                CheckEmbeddedFiles(args[1]);
+                CheckEmbeddedFiles(args[1], args.Length == 3 ? File.ReadAllText(args[2]).Trim() : null);
                 return 0;
             }
             if (args.Length >= 1) snapshots = Path.GetFullPath(args[0]);

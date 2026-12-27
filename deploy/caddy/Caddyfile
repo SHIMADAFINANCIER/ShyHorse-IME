@@ -1,0 +1,26 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$MATOU_DOMAIN} {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Cache-Control no-store
+	}
+	@public path /healthz /api/v1/entries /api/v1/entries/imports
+	handle @public {
+		request_body {
+			max_size 2097152
+		}
+		reverse_proxy api:8080 {
+			header_up -Authorization
+			header_up -Cookie
+		}
+	}
+	handle {
+		respond 404
+	}
+}

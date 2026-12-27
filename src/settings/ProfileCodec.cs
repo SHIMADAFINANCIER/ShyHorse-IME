@@ -113,7 +113,8 @@ namespace Matou
             var root = (Fields)serializer.DeserializeObject(json);
             var records = (object[])root["records"];
             if (!((object[])root["groups"]).Cast<Fields>().Any(g =>
-                (int)g["id"] == 2 && (string)g["name"] == "推荐词库")) return json;
+                (int)g["id"] == 2 && (string)g["name"] == "推荐词库" &&
+                !(g.ContainsKey("merged") && true.Equals(g["merged"])))) return json;
 
             // Replace only the untouched, unsegmented example from the prior 0.7
             // installer. OldLine rejects changes to the grid, breaks or priority.

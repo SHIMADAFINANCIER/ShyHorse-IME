@@ -20,10 +20,10 @@
       .filter(Boolean).join('+');
   };
   const item = text => ({ text, cuts: [], grid: null, enabled: false });
-  const defaultMsg = '设置和词库仅保存在本机。';
+  const defaultMsg = '词库默认保存在本机。只有确认上传的内容会公开分享。';
   const origin = defaults.anchor;
   let profile, records = [], groupList = [], pending = null;
-  let tutorial, openTutorial, quick;
+  let tutorial, openTutorial, quick, cloud;
   let anchor, positionDraft, lastPage = 'library', preferenceDraft, normalDraft, autoDraft;
   let changed = false, formDirty = false, editorDirty = false;
   let previewSeq = 0;
@@ -56,15 +56,15 @@
   }
   // 写盘成功前不改已加载的数据。失败后保留编辑表单和排序草稿，允许直接重试。
 
-  function persist(patch, onSaved) {
+  function persist(patch, onSaved, ticket = null) {
     if (pending)
       return;
-    pending = { profile: { ...profile, ...patch }, onSaved };
+    pending = { profile: { ...profile, ...patch }, onSaved, ticket };
     shell.inert = true;
     notifyChanges();
     showStatus('正在保存…');
     try {
-      bridge.postMessage({ type: 'save', profile: pending.profile });
+      bridge.postMessage(ticket ? { type: 'cloudCommit', ticket } : { type: 'save', profile: pending.profile });
     }
     catch {
       fail('保存请求未能发送，请重试。');
@@ -126,8 +126,14 @@
         }));
       } else {
         attach(data.profile);
+        cloud = createCloudLibrary({ home, bridge, mk, div, btn, small, matches, commitSquare });
         switchPage('library');
       }
+    }
+    else if (data.type === 'cloudResult')
+      cloud?.receive(data);
+    else if (data.type === 'cloudCountError' && data.ticket === status.dataset.importTicket) {
+      status.textContent += ' · 导入已保存，统计未同步';
     }
     else if (data.type === 'general' && profile) {
       // 托盘只接管前两项，不覆盖用户正在编辑的另两项。
@@ -144,6 +150,11 @@
     }
     else if (data.type === 'saved' && pending) {
       const result = pending;
+      if (result.ticket) {
+        if (result.ticket !== data.ticket) return;
+        result.profile.groups = data.groups;
+        result.profile.records = data.records;
+      }
       pending = null;
       shell.inert = false;
       attach(result.profile);
@@ -290,6 +301,7 @@
   }
 
   function info(t = defaultMsg, positive = false) {
+    delete status.dataset.importTicket;
     acts.replaceChildren();
     status.textContent = t;
     status.classList.toggle('positive', positive);
@@ -389,11 +401,12 @@
       let id = gid;
       if (!rename) {
         id = 1;
-        while (groupList.some(g => g.id === id))
+        // Reserve the legacy recommendation ID during manual creation as well.
+        while (id === 2 || groupList.some(g => g.id === id))
           id++;
       }
       const groups = rename
-        ? groupList.map(g => g.id === gid ? { id, name: v } : g)
+        ? groupList.map(g => g.id === gid ? { ...g, name: v } : g)
         : [...groupList, { id, name: v }];
       persist({ groups }, () => {
         selectGroup(id);
@@ -456,6 +469,30 @@
     cancel.focus();
   }
 
+  function commitSquare(plan) {
+    if (pending || tutorial || !plan.ticket || !plan.ids.length) return;
+    const old = { groups: groupList, records };
+    const previous = { gid, selected, filter, search: search.value };
+    persist({}, () => {
+      cloud.imported(plan.groupId);
+      // If everything conflicted, show the actual new copy instead of an
+      // unchanged destination, while keeping the user's next target intact.
+      const firstCopy = plan.conflicts === plan.ids.length
+        ? groupList.find(g => g.name === plan.extraNames[0]) : null;
+      selectGroup(firstCopy?.id ?? plan.groupId);
+      const extra = plan.conflicts ? '，其中 ' + plan.conflicts + ' 条另存到「' + plan.extraNames[0] +
+        '」' + (plan.extraNames.length > 1 ? '等词库' : '') : '';
+      saved('已导入 ' + plan.ids.length + ' 条方案，跳过 ' + plan.duplicates + ' 条重复' + extra, old, () => {
+        gid = previous.gid;
+        selected = previous.selected;
+        filter = previous.filter;
+        search.value = previous.search;
+        highlight = null;
+      });
+      status.dataset.importTicket = plan.ticket;
+    }, plan.ticket);
+  }
+
   function previewLibrary(plan) {
     const box = div('transfer-body');
     const counts = div('transfer-counts');
@@ -480,6 +517,8 @@
     box.append(div('', '将新建 ' + plan.groups.length + ' 个词库，不覆盖已有词库。'));
     if (plan.conflicts)
       box.append(div('transfer-warning', '新增中有 ' + plan.conflicts + ' 条原词相同、内容不同，将分别保留。保护词会影响所有词库。'));
+    else if (plan.records.some(record => record.protected))
+      box.append(div('transfer-warning', '含保护词。导入后，所有词库中的这些原词都将保留原文。'));
     transferDialog('导入词库', box, '确认导入', () => {
       // Apply the previewed copy only. A later change on the clipboard cannot
       // substitute another library between the preview and confirmation.
@@ -511,11 +550,48 @@
     });
   }
 
+  function mergeLibraries() {
+    if (tutorial || pending || sharing || groupList.length < 2) return;
+    leave(() => {
+      render();
+      openMergeDialog({ home, groups: groupList, records, gid, mk, div, small }, (plan, target) => {
+        const old = { groups: groupList, records };
+        const previous = { gid, selected, filter, search: search.value };
+        // A merged recommendation library is user curated, even if a word
+        // happens to match one of the old bundled examples exactly.
+        const groups = target === 2
+          ? plan.groups.map(g => g.id === 2 ? { ...g, merged: true } : g) : plan.groups;
+        persist({ groups, records: plan.records }, () => {
+          selectGroup(target);
+          const kept = plan.remaining.length ? '，' + plan.remaining.length + ' 本保留冲突词条' : '';
+          saved('已合并到「' + groupName(target) + '」，共 ' + plan.total + ' 个原词' + kept, old, () => {
+            gid = previous.gid;
+            selected = previous.selected;
+            filter = previous.filter;
+            search.value = previous.search;
+            highlight = null;
+          });
+        });
+      });
+    });
+  }
+
   function groups() {
-    left.replaceChildren(div('label', '词库'));
+    const title = div('group-heading');
+    title.append(div('label', '词库'));
+    if (!tutorial) {
+      const merge = btn('合并词库', mergeLibraries, 'merge-group');
+      merge.disabled = groupList.length < 2;
+      merge.title = merge.disabled ? '至少需要两个词库' : '将多个本机词库合并到一个词库';
+      merge.setAttribute('aria-haspopup', 'dialog');
+      title.append(merge);
+    }
+    left.replaceChildren(title);
+    const counts = new Map();
+    for (const r of records) counts.set(r.group, (counts.get(r.group) || 0) + 1);
     for (const g of [{ id: 0, name: '全部词库' }, ...groupList]) {
       const b = btn('', () => selectGroup(g.id), 'index-item', g.name);
-      b.append(mk('span', '', g.name), small(groupRows(g.id).length));
+      b.append(mk('span', '', g.name), small(g.id ? counts.get(g.id) || 0 : records.length));
       b.setAttribute('aria-pressed', String(gid === g.id));
       left.append(b);
     }
@@ -545,6 +621,10 @@
     copy.title = '将「' + groupName(gid) + '」复制到 Windows 剪贴板';
     share.append(read, copy);
     left.append(share);
+    if (cloud) left.append(cloud.buttons(upload => leave(() => {
+      render();
+      cloud.open(upload, groupList, records, gid, selected);
+    })));
     if (gid) {
       const a = div('group-actions');
       const id = gid;

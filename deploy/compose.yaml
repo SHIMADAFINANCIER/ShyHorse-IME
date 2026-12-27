@@ -1,0 +1,109 @@
+name: shyhorse-cloud
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # 1,248 MiB total. Keep headroom for Ubuntu and Docker on a 2 GiB host.
+  mongo:
+    <<: *service
+    image: mongo:8.0.40
+    mem_limit: 704m
+    memswap_limit: 704m
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.26", "--setParameter", "maxIndexBuildMemoryUsageMegabytes=64"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MATOU_ROOT_PASSWORD:?Run cloud.sh install}
+      MATOU_DB_PASSWORD: ${MATOU_DB_PASSWORD:?Run cloud.sh install}
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/shyhorse.js:ro
+    networks: [database]
+    healthcheck:
+      # Only the final instance listens off loopback. API startup verifies auth
+      # and indexes, and /healthz checks the database. Avoid periodic mongosh.
+      test: ["CMD", "bash", "-ec", ": >/dev/tcp/mongo/27017"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 60s
+
+  api:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: shyhorse-cloud-api:2.0
+    mem_limit: 448m
+    memswap_limit: 448m
+    environment:
+      DOTNET_PROCESSOR_COUNT: "2"
+      DOTNET_GCHeapHardLimit: "0x10000000"
+      Mongo__Uri: mongodb://shyhorse:${MATOU_DB_PASSWORD:?Run cloud.sh install}@mongo:27017/${MATOU_DATABASE:-shyhorse}?authSource=${MATOU_DATABASE:-shyhorse}
+      Mongo__Database: ${MATOU_DATABASE:-shyhorse}
+      AdminToken: ${MATOU_ADMIN_TOKEN:?Run cloud.sh install}
+      TrustProxy: "true"
+      Logging__LogLevel__Microsoft.AspNetCore: Warning
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks: [proxy, database]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r _ code _ <&3
+          test "$$code" = 200
+      interval: 15s
+      timeout: 12s
+      retries: 5
+      start_period: 20s
+
+  caddy:
+    <<: *service
+    image: caddy:2.11.9-alpine
+    mem_limit: 96m
+    memswap_limit: 96m
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GOMEMLIMIT: 64MiB
+      GOMAXPROCS: "2"
+      MATOU_DOMAIN: ${MATOU_DOMAIN:?Run cloud.sh install}
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [public, proxy]
+
+networks:
+  public: {}
+  proxy:
+    internal: true
+  database:
+    internal: true
+
+volumes:
+  mongo_data: {}
+  mongo_config: {}
+  caddy_data: {}
+  caddy_config: {}

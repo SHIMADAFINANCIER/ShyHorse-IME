@@ -1,9 +1,10 @@
 ﻿# Produce a self-contained release, including the corresponding source and build tools.
+param([string]$CloudBaseUrl = '')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    & .\tools\Build-Installer.ps1
+    & .\tools\Build-Installer.ps1 -CloudBaseUrl $CloudBaseUrl
     $package = Join-Path $PWD '.build\package'
     $release = & "$package\installer\Get-MafuVersion.ps1"
     $binaryVersion = & "$package\installer\Get-MafuVersion.ps1" -Binary
@@ -33,6 +34,15 @@ try {
         'src/settings/ProfileCodec.cs','src/settings/ProfileStore.cs','src/settings/DictionaryTransfer.cs','src/settings/ProfileGlyphs-16.24.8485056.json',
         'src/settings/SettingsForm.cs','src/settings/Settings.html','src/settings/Settings.css','src/settings/Settings.js',
         'src/settings/QuickInput.js','src/settings/Tutorial.css','src/settings/Tutorial.js',
+        'src/settings/CloudClient.cs','src/settings/Cloud.css','src/settings/Cloud.js','src/settings/ReleaseUpdates.cs',
+        'src/settings/LibraryMerge.js','src/settings/MergeDialog.js','src/settings/MergeDialog.css',
+        'tests/settings/LibraryMergeTest.js','tests/settings/MergeUiTest.cs',
+        'tests/settings/CloudClientTest.cs','tests/settings/CloudUiTest.cs','tests/settings/ReleaseUpdatesTest.cs',
+        'tools/Test-Release.ps1','tools/Build-CloudRelease.ps1','docs/updates.md','docs/cloud.md',
+        'server/CloudApi.csproj','server/Program.cs','server/DictionaryDocument.cs','server/ShareStore.cs','server/Dockerfile',
+        '.dockerignore','deploy/compose.yaml','deploy/cloud.sh','deploy/Bundle.ps1','deploy/.gitignore',
+        'deploy/caddy/Caddyfile','deploy/mongo-init.js','deploy/Admin/Admin.csproj','deploy/Admin/Program.cs',
+        'tests/cloud/Test-Cloud.ps1','tools/Preview-Cloud.ps1',
         'src/setup/LanguageProfile.cs','src/setup/RimeFiles.cs','src/setup/Confirm.cs','src/setup/Control.cs','src/setup/Uninstall.cs',
         'src/setup/Wizard.cs','src/setup/WizardPayload.cs','src/setup/WelcomeMotion.cs',
         'tests/rime/RimeTest.cs','tests/rime/RunRimeTest.ps1','tests/rime/RimeEngine.lua',
@@ -59,7 +69,7 @@ try {
     # Keep a single copy of the GIFs. Only the archive's front page needs a
     # source/ prefix. The original source/README.md stays byte-for-byte intact.
     $readme = [IO.File]::ReadAllText($files['source/README.md'])
-    $readme = $readme -creplace '(\]\(|src=")(?=(docs|src|lexicon|installer|vendor|tests|tools)(?:/|\)))', '${1}source/'
+    $readme = $readme -creplace '(\]\(|src=")(?=(docs|src|lexicon|installer|vendor|tests|tools|server|deploy)(?:/|\)))', '${1}source/'
     $readme = $readme -creplace '\[([^\]]+)\]\(legacy/clipboard/?\)', '$1'
     [IO.File]::WriteAllText($files['README.md'], $readme, [Text.UTF8Encoding]::new($false))
 
@@ -91,8 +101,10 @@ try {
     & .\tools\Build-Installer.ps1 -Bundle
     $setup = Join-Path $PWD '.build\MatouSetup.exe'
     if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne $binaryVersion) { throw 'Incorrect setup version' }
-    & .\.build\tests\WizardTest.exe --verify-package $setup
+    & .\.build\tests\WizardTest.exe --verify-package $setup .\.build\CloudBaseUrl.txt
     if ($LASTEXITCODE) { throw 'Embedded setup verification failed.' }
+    & .\.build\tests\ReleaseUpdatesTest.exe $setup
+    if ($LASTEXITCODE) { throw 'Setup update verification failed.' }
     $zip = "马头输入法-$release.zip"
     $public = [ordered]@{ 'Setup.exe' = $setup; 'Uninstall.exe' = $files['Uninstall.exe'] }
     foreach ($name in 'README.md','LICENSE','assets/候选窗预览.png','assets/ShyHorse.png') {

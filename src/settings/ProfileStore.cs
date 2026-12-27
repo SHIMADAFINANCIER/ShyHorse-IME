@@ -184,9 +184,16 @@ namespace Matou
             return data;
         }
 
-        internal void Save(string json)
+        // An import can sit in the preview dialog while another program
+        // modifies this profile. Compare inside the same lock as the write.
+        internal void Save(string json, string expected = null)
         {
-            Exclusive(delegate { Commit(json, Read()); });
+            Exclusive(delegate {
+                var old = Read();
+                if (expected != null && expected != (old ?? ProfileCodec.Initial(true)))
+                    throw new InvalidDataException("本机词库或设置已在其他位置更改。已保留新内容，请重新打开设置后再操作。");
+                Commit(json, old);
+            });
         }
 
         // Only called for explicit removal of personal data. Verify all three

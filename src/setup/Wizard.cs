@@ -422,6 +422,9 @@ namespace Mafu.Setup
                 "不使用键盘宏或鼠标宏。每条消息都需要你手动发送。作者已亲自测试并使用本输入法。系统或游戏更新可能影响兼容性。" +
                 "账号处罚由游戏运营方依据《腾讯游戏许可及服务协议》及游戏规则判定。");
             caution("本项目无法保证不会被封号。");
+            section("联网与分享", "日常输入在本机处理。使用词条广场时，搜索内容会发送给服务端。导入保存后会发送新增方案编号及本次随机编号，用于统计导入次数。" +
+                "确认上传的词条会直接公开，请勿包含私人信息。词库名、快速输入、快捷键和拼音学习记录不会上传。" +
+                "托盘程序默认定期向 GitHub 查询新版本，可在托盘菜单关闭自动检查。下载与安装需你确认。");
             section("用途与立场", "马头输入法最初由作者开发自用，现以开源形式发布，供日常文字输入、创意表达及技术交流使用。" +
                 "本项目不表达特定立场，亦不支持利用本软件侮辱、攻击或骚扰他人。用户自行编写的词条及发送的消息均不代表作者或项目贡献者的观点。");
             section("项目归属", "马头输入法是个人独立开发的非官方项目，与 Riot Games、腾讯及《英雄联盟》运营团队无隶属或合作关系。" +
@@ -717,7 +720,7 @@ namespace Mafu.Setup
             Write(g, "马头输入法", banner, Ivory, new Rectangle(Px(73), 0, Px(104), head.Height));
             Write(g, "/", banner, Gold, new Rectangle(Px(170), 0, Px(14), head.Height));
             Write(g, Verb + "向导", banner, Ivory, new Rectangle(Px(188), 0, Px(135), head.Height));
-            Write(g, release + " 内测版", hint, Gold, new Rectangle(Px(500), 0, Px(140), head.Height), TextFormatFlags.Right);
+            Write(g, release + " 正式版", hint, Gold, new Rectangle(Px(500), 0, Px(140), head.Height), TextFormatFlags.Right);
             if (Page != Step.Checking && Page != Step.Error) PaintSteps(g);
             if (Page == Step.Welcome || Page == Step.Done) PaintPoster(g);
             using (var brush = new SolidBrush(Raised))

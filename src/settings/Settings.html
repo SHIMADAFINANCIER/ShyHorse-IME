@@ -30,6 +30,92 @@
    </div>
    <button type="button" class="gold-btn" autofocus>关闭</button>
   </dialog>
+  <dialog class="cloud-dialog" id="cloud-dialog" aria-labelledby="cloud-title">
+   <header class="cloud-header">
+    <h3 id="cloud-title"></h3>
+    <div class="cloud-sort" role="group" aria-label="词条排序">
+     <button type="button" class="cloud-hot" title="按导入次数排序">热门</button>
+     <button type="button" class="cloud-new" title="按发布时间排序">最新</button>
+    </div>
+    <div class="cloud-searchbar" role="search">
+     <input type="search" maxlength="64" class="cloud-query" aria-label="搜索词条广场" placeholder="搜索原词、拼音或替写" autocomplete="off">
+     <button type="button" class="cloud-search">搜索</button>
+     <button type="button" class="cloud-refresh">刷新</button>
+    </div>
+    <button type="button" class="cloud-close" aria-label="关闭">×</button>
+   </header>
+   <div class="cloud-picker">
+    <label>本地词库<select class="cloud-group"></select></label>
+    <label>上传范围<select class="cloud-word"></select></label>
+   </div>
+   <div class="cloud-toolbar">
+    <label class="cloud-destination"><span>导入到</span><select class="cloud-target" aria-label="导入到本地词库"></select></label>
+    <input type="text" class="cloud-name" aria-label="新词库名称" placeholder="填写新词库名称" maxlength="16" autocomplete="off" hidden>
+    <div class="cloud-select">
+     <label><input type="checkbox" class="cloud-all">全选本页</label>
+     <button type="button" class="gold-btn cloud-batch" disabled>导入所选</button>
+    </div>
+   </div>
+   <div class="cloud-caption"></div>
+   <section class="cloud-reader" tabindex="0" aria-label="词条预览"></section>
+   <footer class="cloud-footer">
+    <div class="cloud-status" role="status" aria-live="polite"></div>
+    <div class="cloud-pager">
+     <button type="button" class="cloud-prev" aria-label="上一页词条">‹</button>
+     <small class="cloud-page"></small>
+     <button type="button" class="cloud-next" aria-label="下一页词条">›</button>
+    </div>
+    <button type="button" class="gold-btn cloud-confirm">确认公开上传</button>
+   </footer>
+  </dialog>
+  <template id="merge-template">
+   <dialog class="merge-dialog" aria-labelledby="merge-title">
+    <header class="lib-row">
+     <h3 id="merge-title">合并词库</h3>
+     <button type="button" class="merge-close" aria-label="关闭">×</button>
+    </header>
+    <div class="merge-body">
+     <section class="merge-picker">
+      <label for="merge-target">合并到</label>
+      <select class="merge-target" id="merge-target"></select>
+      <div class="lib-row merge-selection">
+       <span>选择要并入的词库</span>
+       <button type="button" class="merge-all">全选</button>
+      </div>
+      <div class="merge-sources" role="group" aria-label="要并入的词库"></div>
+     </section>
+     <section class="merge-preview">
+      <div class="lib-row"><h4>合并预览</h4><span class="merge-total"></span></div>
+      <div class="transfer-counts" role="status">
+       <div><small>新增原词</small><strong class="merge-added">0</strong></div>
+       <div><small>补充已有</small><strong class="merge-combined">0</strong></div>
+       <div><small>重复跳过</small><strong class="merge-duplicates">0</strong></div>
+      </div>
+      <div class="merge-result"></div>
+      <section class="merge-conflicts" hidden>
+       <div class="lib-row">
+        <strong class="merge-warning"></strong>
+        <div class="lib-inline merge-pages">
+         <button type="button" class="merge-back" aria-label="上一页冲突">‹</button>
+         <small class="merge-page"></small>
+         <button type="button" class="merge-next" aria-label="下一页冲突">›</button>
+        </div>
+       </div>
+       <div class="merge-list"></div>
+       <label class="lib-flag"><input type="checkbox" class="merge-prefer">冲突时优先采用目标词库的设置</label>
+       <div class="merge-explain"></div>
+      </section>
+     </section>
+    </div>
+    <footer class="lib-row">
+     <small class="merge-status" aria-live="polite"></small>
+     <div class="lib-inline">
+      <button type="button" class="merge-cancel">取消</button>
+      <button type="button" class="gold-btn merge-confirm" disabled>确认合并</button>
+     </div>
+    </footer>
+   </dialog>
+  </template>
   <section class="lib-home">
    <div class="lib-toolbar">
     <input type="search" class="find" aria-label="搜索原词、拼音或替写" placeholder="搜索原词、拼音或替写结果" autocomplete="off">
@@ -237,7 +323,7 @@
      <div>
        <h2 tabindex="-1">管理和分享词库</h2>
        <p>在左侧<strong>新建词库</strong>，或选中一个词库后点<strong>重命名词库</strong>。要调整分段，点替写旁的<strong>编辑与分段</strong>。</p>
-       <p>选中词库，点<strong>导出</strong>即可复制分享。收到词库后，复制全文，点<strong>导入</strong>，预览后确认。</p>
+       <p>点<strong>导出</strong>复制分享，收到后复制全文再点<strong>导入</strong>。点<strong>词条广场</strong>可选词库逐条或批量导入。点<strong>上传</strong>可公开分享所选词条。</p>
      </div>
    </article>
    <article>
@@ -269,6 +355,8 @@
 </div></template>
 <script>/*TUTORIAL_JS*/</script>
 <script>/*QUICK_INPUT_JS*/</script>
+<script>/*CLOUD_JS*/</script>
+<script>/*MERGE_JS*/</script>
 <script>/*SETTINGS_JS*/</script>
 </body>
 </html>
